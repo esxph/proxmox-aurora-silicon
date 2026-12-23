@@ -1,0 +1,58 @@
+#!/bin/bash
+# qm-gpu-update: fetch Aurora's current graphics libraries into /opt/aurora-gpu, for qm-gpu.
+# Nothing is installed, because Debian 13's versions conflict with Aurora's kernel. Run it
+# again if a kernel update stops the GPU from working in VMs.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo 'run this as root' >&2; exit 1; }
+o=/opt/aurora-gpu
+t=$(mktemp -d /opt/.qm-gpu.XXXXXX); trap 'rm -rf "$t"' EXIT
+chmod 755 "$t"
+mkdir -p "$t"/apt/{lists,cache/archives}/partial "$t"/root/usr/{bin,lib,sbin} "$t"/new/{bin,lib/gbm,share,stub}
+ln -s usr/bin usr/lib usr/sbin "$t/root/"
+
+# A package list of its own: Debian testing, and Aurora's build wherever there is one.
+cat > "$t/apt/sources" <<EOF
+deb [arch=arm64 signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian forky main
+deb [arch=arm64 signed-by=/usr/share/keyrings/aurora-archive-keyring.gpg] https://aurorasilicon.org/debian-aurora/testing aurora main
+EOF
+printf 'Package: *\nPin: release n=aurora\nPin-Priority: 1001\n' > "$t/apt/pref"
+: > "$t/apt/status"
+fetch() {
+  apt-get -qq -o Dir::State="$t/apt" -o Dir::State::status="$t/apt/status" -o Dir::Cache="$t/apt/cache" \
+    -o Dir::Etc::sourcelist="$t/apt/sources" -o Dir::Etc::sourceparts=/dev/null \
+    -o Dir::Etc::preferences="$t/apt/pref" -o Dir::Etc::preferencesparts=/dev/null \
+    -o APT::Sandbox::User=root "$@"
+}
+echo 'Downloading...'
+fetch update
+fetch install -y --download-only --no-install-recommends mesa-vulkan-drivers libegl-mesa0 libgbm1 libgl1-mesa-dri \
+  libegl1 libgl1 libopengl0 libgles2 libvulkan1 libvirglrenderer1 virgl-server > /dev/null
+for deb in "$t"/apt/cache/archives/*.deb; do dpkg-deb -x "$deb" "$t/root"; done
+
+# Copy the libraries QEMU loads by name, and everything those need.
+libs=$t/root/usr/lib/aarch64-linux-gnu loader=$t/root/usr/lib/ld-linux-aarch64.so.1
+cd "$libs"
+names=(libEGL.so.1 libEGL_mesa.so.0 libGL.so.1 libGLX_mesa.so.0 libOpenGL.so.0 libGLESv2.so.2 libgbm.so.1
+  libvulkan.so.1 libvulkan_aurora.so libvirglrenderer.so.1 libgallium-*.so libc.so.6 libm.so.6 libdl.so.2
+  libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libnss_files.so.2 libnss_dns.so.2)
+for f in "${names[@]}" gbm/dri_gbm.so "$t/root/usr/libexec/virgl_render_server"; do
+  "$loader" --inhibit-cache --library-path "$libs" --list "$(realpath "$f")" || exit 1
+done | awk '$2 == "=>" {print $3}' | sort -u > "$t/needed"
+if grep -v "^$t/root/" "$t/needed"; then echo 'these are not in the downloaded packages' >&2; exit 1; fi
+cp -L "${names[@]}" "$loader" "$t/new/lib/"
+grep -v '/ld-linux-aarch64' "$t/needed" | xargs cp -L -t "$t/new/lib/"
+cp -L gbm/dri_gbm.so "$t/new/lib/gbm/"
+cp "$t/root/usr/libexec/virgl_render_server" "$t/new/bin/"
+sed 's#"library_path": *"[^"]*"#"library_path": "'$o'/lib/libvulkan_aurora.so"#' \
+  "$t/root/usr/share/vulkan/icd.d/aurora_icd.json" > "$t/new/share/aurora_icd.json"
+printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/lib/libEGL_mesa.so.0"}}\n' $o > "$t/new/share/egl.json"
+ln -s /usr/share/kvm "$t/new/share/kvm"
+ln -s $o/lib/libEGL.so.1 $o/lib/libGL.so.1 "$t/new/stub/"
+: > "$t/new/bin/qemu-pve"    # qm-gpu mounts Proxmox's QEMU here
+dpkg-deb -f "$t"/apt/cache/archives/mesa-vulkan-drivers_*.deb Version > "$t/new/version"
+
+# Replace the old libraries only if Proxmox's QEMU starts with the new ones.
+"$t/new/lib/ld-linux-aarch64.so.1" --library-path "$t/new/lib:/usr/lib/aarch64-linux-gnu" \
+  /usr/bin/qemu-system-aarch64 -device virtio-gpu-gl-pci,help | grep venus > /dev/null
+rm -rf $o && mv "$t/new" $o
+echo "Aurora's graphics libraries $(cat $o/version) are ready in $o"

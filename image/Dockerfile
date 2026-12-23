@@ -60,6 +60,10 @@ RUN sed -i 's/^# *\(en_US\.UTF-8 UTF-8\)/\1/' /etc/locale.gen && locale-gen \
  && cp /usr/share/grub/default/grub /etc/default/grub \
  && printf '\nGRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto console=tty0"\n' >> /etc/default/grub \
  && groupadd --system wheel && usermod -L root
+# The Mac's GPU in virtual machines. Stops the build if QEMU cannot load the libraries.
+COPY files/gpu /usr/libexec/pve-aurora/gpu
+COPY files/qm-gpu files/qm-gpu-update /usr/local/sbin/
+RUN qm-gpu-update
 # Unit states match their presets. No identity, key or package cache ships:
 # every Mac makes its own keys, machine ID and iSCSI name on its first boot.
 RUN systemctl preset-all --preset-mode=full && systemctl set-default multi-user.target \

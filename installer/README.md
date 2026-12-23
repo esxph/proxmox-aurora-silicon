@@ -53,4 +53,4 @@ git -C src add -A -N && git -C src diff --binary --full-index > pve-aurora.patch
 
 Aurora's test suite, from `src/macOS`: `xcrun swift test` must pass except `SpaceSplitCardTests.testSpacePageRendersNoConfirmationCheckboxesInEitherFlavour`, which also fails without the patch on macOS 27.2. With `AURORA_FLAVOUR=pve AURORA_ENABLE_OMARCHY=0` the tests in `PVEDistributionTests` run too, and the tests that list every distribution fail because the list has one more.
 
-On a real base M4 Mac mini: installed, started, restarted and recovered from a power cut on 23 December 2026 with the first package (Aurora kernel 7.3.0-35), with the fan control and apt rule added by hand. Later packages, going back to macOS and removal are not tested there.
+On a real base M4 Mac mini: installed, started, restarted and recovered from a power cut on 23 December 2026 with the first package (Aurora kernel 7.3.0-35), with the fan control, the apt rule and the GPU support for virtual machines added by hand. Later packages, going back to macOS and removal are not tested there.

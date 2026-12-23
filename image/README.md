@@ -32,6 +32,27 @@ built-in Ethernet and DHCP; `/etc/hosts` follows its address.
   `apt install libgl1 libegl1`, which Proxmox VE suggests for a VirGL display, fails.
   The build stops if the kernel conflicts with a package that is not blocked.
 
+## The Mac's GPU in virtual machines
+Linux VMs can use the GPU for Vulkan, through virtio-gpu and Venus:
+
+1. In the VM, install a kernel with 16K pages and the Vulkan driver. On Debian that is
+   `linux-image-arm64-16k` and `mesa-vulkan-drivers`. Add your user to the `render` group.
+2. Shut the VM down. On the host, run `qm-gpu VMID`. The first time, it prints the
+   `qm set` command that gives the VM its GPU settings; run that, then `qm-gpu VMID` again.
+
+Always start such a VM with `qm-gpu`. The web page's Start button and "Start at boot" fail
+with a message that asks for `libgl1` and `libegl1`; those cannot be installed here. The web
+page's Reboot button leaves the VM off for the same reason; restarting from inside the VM
+works. Other VMs are not affected. After changing the VM's memory, `qm-gpu` prints new
+settings to apply.
+
+Proxmox VE's QEMU needs graphics libraries that Debian 13 has only in versions the kernel
+conflicts with. So `qm-gpu-update` downloads Aurora's into `/opt/aurora-gpu`, which only
+`qm-gpu` uses. The build runs it once. `apt` does not update them: if VMs lose the GPU after
+a kernel update, run `qm-gpu-update` on the host.
+
+Not confirmed: the picture in the web console, and more than one GPU VM at a time.
+
 ## Tests
     test/boot-qemu                         # EFI, GRUB, kernel, services
     docker run --rm -v "$PWD:/i:ro" pve-aurora-rootfs bash /i/test/fan   # fan control

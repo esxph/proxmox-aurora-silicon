@@ -1,5 +1,5 @@
 #!/bin/bash
 # Proxmox's own QEMU, started with Aurora's graphics libraries. Only qm-gpu uses this.
 o=/opt/aurora-gpu
-export __EGL_VENDOR_LIBRARY_FILENAMES=$o/share/egl.json GBM_BACKENDS_PATH=$o/lib/gbm VK_DRIVER_FILES=$o/share/aurora_icd.json RENDER_SERVER_EXEC_PATH=$o/bin/render-server
+export __EGL_VENDOR_LIBRARY_FILENAMES=$o/share/egl.json GBM_BACKENDS_PATH=$o/lib/gbm VK_DRIVER_FILES=$o/share/aurora_icd.json RENDER_SERVER_EXEC_PATH=/usr/libexec/pve-aurora/gpu/render-server
 exec -a /usr/bin/kvm $o/lib/ld-linux-aarch64.so.1 --argv0 /usr/bin/kvm --library-path $o/lib:/usr/lib/aarch64-linux-gnu $o/bin/qemu-pve "$@"
