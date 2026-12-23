@@ -61,9 +61,18 @@ RUN sed -i 's/^# *\(en_US\.UTF-8 UTF-8\)/\1/' /etc/locale.gen && locale-gen \
  && printf '\nGRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto console=tty0"\n' >> /etc/default/grub \
  && groupadd --system wheel && usermod -L root
 # The Mac's GPU in virtual machines. Stops the build if QEMU cannot load the libraries.
-COPY files/gpu /usr/libexec/pve-aurora/gpu
-COPY files/qm-gpu files/qm-gpu-update /usr/local/sbin/
-RUN qm-gpu-update
+# Proxmox VE looks for the two linked libraries before it starts such a VM.
+COPY files/gpu/kvm files/gpu/render-server /usr/libexec/pve-aurora/gpu/
+COPY files/gpu/80pve-aurora-gpu /etc/apt/apt.conf.d/
+COPY files/qm-gpu-update /usr/local/sbin/
+RUN qm-gpu-update \
+ && ln -s /opt/aurora-gpu/lib/libEGL.so.1 /opt/aurora-gpu/lib/libGL.so.1 /usr/lib/aarch64-linux-gnu/ \
+ && dpkg-divert --local --rename --divert /usr/bin/kvm.pve --add /usr/bin/kvm \
+ && ln -s ../libexec/pve-aurora/gpu/kvm /usr/bin/kvm \
+ && apt-get update && apt-get install -y --reinstall pve-qemu-kvm \
+ && [ "$(readlink /usr/bin/kvm)" = ../libexec/pve-aurora/gpu/kvm ] \
+ && [ "$(stat -Lc %Y /usr/bin/kvm)" = "$(stat -c %Y /usr/bin/qemu-system-aarch64)" ] \
+ && kvm --version
 # Unit states match their presets. No identity, key or package cache ships:
 # every Mac makes its own keys, machine ID and iSCSI name on its first boot.
 RUN systemctl preset-all --preset-mode=full && systemctl set-default multi-user.target \

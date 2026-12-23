@@ -1,5 +1,22 @@
 #!/bin/bash
-# Proxmox's own QEMU, started with Aurora's graphics libraries. Only qm-gpu uses this.
+# /usr/bin/kvm: Proxmox VE starts every VM through this. A VM whose display is "VirGL GPU"
+# gets Aurora's graphics libraries and Vulkan. Any other goes straight to Proxmox's QEMU.
+qemu=/usr/bin/qemu-system-aarch64
+[[ " $* " == *' -device virtio-gpu-gl'* ]] || exec -a /usr/bin/kvm $qemu "$@"
+
+# Vulkan (Venus) needs the VM's memory to be shareable with the GPU process.
+args=() memory=512 shared='' last=''
+for a in "$@"; do
+  [[ $last != -m ]] || memory=${a#size=}
+  case $a in
+    memory-backend-ram,*) a="memory-backend-memfd,${a#*,},share=on" ;;
+    node,*memdev=* | *,memory-backend=* | memory-backend=*) shared=1 ;;
+  esac
+  args+=("$a") last=$a
+done
+[[ $shared ]] || args+=(-object "memory-backend-memfd,id=gpumem,size=${memory%%,*}M,share=on" -machine memory-backend=gpumem)
+args+=(-global virtio-gpu-gl-device.venus=on -global virtio-gpu-gl-device.blob=on -global virtio-gpu-gl-pci.hostmem=4G)
+
 o=/opt/aurora-gpu
 export __EGL_VENDOR_LIBRARY_FILENAMES=$o/share/egl.json GBM_BACKENDS_PATH=$o/lib/gbm VK_DRIVER_FILES=$o/share/aurora_icd.json RENDER_SERVER_EXEC_PATH=/usr/libexec/pve-aurora/gpu/render-server
-exec -a /usr/bin/kvm $o/lib/ld-linux-aarch64.so.1 --argv0 /usr/bin/kvm --library-path $o/lib:/usr/lib/aarch64-linux-gnu $o/bin/qemu-pve "$@"
+exec -a /usr/bin/kvm $o/lib/ld-linux-aarch64.so.1 --argv0 /usr/bin/kvm --library-path $o/lib:/usr/lib/aarch64-linux-gnu $qemu "${args[@]}"

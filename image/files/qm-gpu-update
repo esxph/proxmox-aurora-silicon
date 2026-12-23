@@ -1,13 +1,13 @@
 #!/bin/bash
-# qm-gpu-update: fetch Aurora's current graphics libraries into /opt/aurora-gpu, for qm-gpu.
-# Nothing is installed, because Debian 13's versions conflict with Aurora's kernel. Run it
-# again if a kernel update stops the GPU from working in VMs.
+# qm-gpu-update: fetch Aurora's current graphics libraries into /opt/aurora-gpu, for VMs that
+# use the GPU. Nothing is installed, because Debian 13's versions conflict with Aurora's
+# kernel. Run it again if a kernel update stops the GPU from working in VMs.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo 'run this as root' >&2; exit 1; }
 o=/opt/aurora-gpu
 t=$(mktemp -d /opt/.qm-gpu.XXXXXX); trap 'rm -rf "$t"' EXIT
 chmod 755 "$t"
-mkdir -p "$t"/apt/{lists,cache/archives}/partial "$t"/root/usr/{bin,lib,sbin} "$t"/new/{bin,lib/gbm,share,stub}
+mkdir -p "$t"/apt/{lists,cache/archives}/partial "$t"/root/usr/{bin,lib,sbin} "$t"/new/{bin,lib/gbm,share}
 ln -s usr/bin usr/lib usr/sbin "$t/root/"
 
 # A package list of its own: Debian testing, and Aurora's build wherever there is one.
@@ -47,8 +47,6 @@ sed 's#"library_path": *"[^"]*"#"library_path": "'$o'/lib/libvulkan_aurora.so"#'
   "$t/root/usr/share/vulkan/icd.d/aurora_icd.json" > "$t/new/share/aurora_icd.json"
 printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/lib/libEGL_mesa.so.0"}}\n' $o > "$t/new/share/egl.json"
 ln -s /usr/share/kvm "$t/new/share/kvm"
-ln -s $o/lib/libEGL.so.1 $o/lib/libGL.so.1 "$t/new/stub/"
-: > "$t/new/bin/qemu-pve"    # qm-gpu mounts Proxmox's QEMU here
 dpkg-deb -f "$t"/apt/cache/archives/mesa-vulkan-drivers_*.deb Version > "$t/new/version"
 
 # Replace the old libraries only if Proxmox's QEMU starts with the new ones.

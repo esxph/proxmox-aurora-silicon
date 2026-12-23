@@ -1,0 +1,2 @@
+// Proxmox VE notices a new QEMU by the date of /usr/bin/kvm, which is our script.
+DPkg::Post-Invoke { "touch -c -r /usr/bin/qemu-system-aarch64 /usr/libexec/pve-aurora/gpu/kvm || true"; };
