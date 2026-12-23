@@ -13,5 +13,3 @@ rename it before giving the package to anyone.
 | [`vm-gpu`](vm-gpu/README.md) | The Mac's GPU in virtual machines; set up by hand, not in the package |
 
 The built image and package are not in git. Build the image first, then the installer.
-
-Created in [T3 Code](https://t3.codes).
