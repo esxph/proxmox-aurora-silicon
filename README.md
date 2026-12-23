@@ -24,7 +24,7 @@ In a copy of this repository, run:
     ./build
 
 It checks these points first, then builds the system image and the package, and checks the
-result. It installs nothing on the Mac that builds. The package is
+result, in about 10 minutes. It installs nothing on the Mac that builds. The package is
 `installer/out/PVE-Aurora-Installer.pkg`; [install it on the Mac mini](installer/README.md#install-on-the-mac-mini).
 
 Before you build again, move or delete `image/out` and `installer/out`. A second build reuses
