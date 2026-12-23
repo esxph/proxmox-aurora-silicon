@@ -1,0 +1,67 @@
+#!/bin/bash
+# Set the Mac's fans from the chip's temperature: slowest up to FAN_QUIET_C,
+# fastest from FAN_FULL_C, in proportion between them.
+#
+# Under Linux the Mac leaves its fans at their slowest however hot it gets, and
+# the kernel's own fan guard (full speed at 100 C) only watches while a program
+# sets the speed. So this always sets one. The kernel drops a speed that is not
+# written again within two minutes.
+set -u
+sys=${FAN_SYS:-/sys} quiet=$((${FAN_QUIET_C:-60} * 1000)) full=$((${FAN_FULL_C:-90} * 1000)) step=${FAN_STEP_S:-3}
+((full > quiet)) || { echo 'FAN_FULL_C must be above FAN_QUIET_C' >&2; exit 1; }
+
+# The sensor driver may load after this starts.
+for ((i = 0; i < 60; i++)); do
+  hwmon=$(grep -lx macsmc_hwmon "$sys"/class/hwmon/hwmon*/name 2>/dev/null | head -n 1)
+  [[ -n $hwmon ]] && break
+  sleep 1
+done
+[[ -n $hwmon ]] || { echo 'the Mac sensor driver is missing' >&2; exit 1; }
+fans=()
+for target in "${hwmon%/name}"/fan*_target; do
+  [[ -w $target ]] && fans+=("${target%_target}")
+done
+((${#fans[@]})) || { echo 'no fan to set'; exit 0; }
+zones=()
+for type in "$sys"/class/thermal/thermal_zone*/type; do
+  case $(<"$type") in macsmc_soc_die | apple-pmp-die) zones+=("${type%type}temp") ;; esac
+done
+
+# The hottest reading, or nothing if no sensor answers.
+hottest() {
+  local zone value top=0
+  for zone in "${zones[@]}"; do
+    { read -r value < "$zone"; } 2>/dev/null || continue
+    [[ $value =~ ^[0-9]+$ ]] && ((value < 150000 && value > top)) && top=$value
+  done
+  ((top)) && echo "$top"
+}
+
+average='' speed=0 missed=0 written=-1 written_at=0
+[[ -z ${NOTIFY_SOCKET:-} ]] || systemd-notify --ready
+while :; do
+  if now=$(hottest); then
+    missed=0
+    average=$((${average:-$now} * 2 / 3 + now / 3))
+    # In thousandths of the way from slowest to fastest.
+    want=$(((average - quiet) * 1000 / (full - quiet)))
+    ((now < full)) || want=1000
+    # Slow down gently, so the fan does not surge up and down.
+    ((want >= speed - 30)) || want=$((speed - 30))
+  else
+    # One missed reading changes nothing; without a sensor, cool as if hot.
+    missed=$((missed + 1)) want=$speed
+    ((missed < 3)) || want=1000
+    ((missed != 3)) || echo 'no temperature reading: fans at full speed' >&2
+  fi
+  speed=$((want < 0 ? 0 : want > 1000 ? 1000 : want))
+  if ((speed != written || SECONDS - written_at >= 30)); then
+    for fan in "${fans[@]}"; do
+      min=$(<"${fan}_min") max=$(<"${fan}_max")
+      echo $((min + (max - min) * speed / 1000)) > "${fan}_target" || exit 1
+    done
+    written=$speed written_at=$SECONDS
+  fi
+  [[ -z ${NOTIFY_SOCKET:-} ]] || systemd-notify WATCHDOG=1
+  sleep "$step"
+done

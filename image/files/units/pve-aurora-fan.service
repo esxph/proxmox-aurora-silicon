@@ -1,0 +1,19 @@
+[Unit]
+Description=Set the Mac's fans from its temperature
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=all
+# Not in a virtual machine.
+ExecCondition=/usr/bin/grep -qsa apple, /proc/device-tree/compatible
+# To change these: systemctl edit pve-aurora-fan
+Environment=FAN_QUIET_C=60 FAN_FULL_C=90
+ExecStart=/usr/libexec/pve-aurora/pve-aurora-fan
+Restart=on-failure
+RestartSec=2
+WatchdogSec=30
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

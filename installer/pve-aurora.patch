@@ -1,0 +1,590 @@
+diff --git a/macOS/Package.swift b/macOS/Package.swift
+index 6ec08d7867ce8ad30a3331c6a0d13aee33e94f9a..e56eee791b1724b994e669af1eac0f3aeee5406b 100644
+--- a/macOS/Package.swift
++++ b/macOS/Package.swift
+@@ -21,7 +21,9 @@ let omarchySettings: [SwiftSetting] =
+ /// docs/making-a-flavour.md.
+ let flavourSettings: [SwiftSetting] =
+   ProcessInfo.processInfo.environment["AURORA_FLAVOUR"] == "omarchy"
+-  ? [.define("AURORA_FLAVOUR_OMARCHY")] : []
++  ? [.define("AURORA_FLAVOUR_OMARCHY")]
++  : ProcessInfo.processInfo.environment["AURORA_FLAVOUR"] == "pve"
++    ? [.define("AURORA_FLAVOUR_PVE")] : []
+ 
+ /// A playable build: `AURORA_PLAYGROUND=1` compiles the simulation into a
+ /// release build and starts in it. Never set for a shipping release.
+@@ -119,7 +121,7 @@ let package = Package(
+       name: "AuroraAppleInstallerTrustCore",
+       dependencies: ["AuroraInstallerSystem", "RecoveryAccountCore", "AuroraFirmware"],
+       path: "Sources/AuroraAppleInstaller",
+-      swiftSettings: localPayloadTestSettings + omarchySettings,
++      swiftSettings: localPayloadTestSettings + omarchySettings + flavourSettings,
+       plugins: ["AuroraInstallerIdentityPlugin"]
+     ),
+     .target(
+@@ -156,7 +158,7 @@ let package = Package(
+       ],
+       path: "Tests/AuroraAppleInstallerTrustCoreTests",
+       resources: [.copy("Fixtures")],
+-      swiftSettings: localPayloadTestSettings
++      swiftSettings: localPayloadTestSettings + flavourSettings
+     ),
+     .testTarget(
+       name: "AuroraInstallerLifecycleTests",
+diff --git a/macOS/Packaging/build-app.sh b/macOS/Packaging/build-app.sh
+index df3421986d53176e019e6b233cf8aafbea530d81..c4c81a2b7d001d695973580545bab08119d8d9c5 100755
+--- a/macOS/Packaging/build-app.sh
++++ b/macOS/Packaging/build-app.sh
+@@ -41,11 +41,14 @@ case $AURORA_FLAVOUR in
+   aurora)
+     app_icon="$script_directory/AuroraInstaller.icns"
+     ;;
++  pve)
++    app_icon="$script_directory/AuroraInstaller.icns"
++    ;;
+   omarchy)
+     app_icon="$omarchy_flavour_resources/OmarchyInstaller.icns"
+     ;;
+   *)
+-    fail "AURORA_FLAVOUR must be aurora or omarchy"
++    fail "AURORA_FLAVOUR must be aurora, omarchy or pve"
+     ;;
+ esac
+ [[ -d $omarchy_flavour_resources ]] \
+@@ -462,7 +465,7 @@ else
+   restore_image_requirement="anchor apple generic and identifier \"$restore_image_identifier\" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$team_identifier\""
+ fi
+ codesign --verify --strict -R="$restore_image_requirement" "$restore_image_path"
+-recovery_hash=$(codesign --display --verbose=4 "$resources/RecoveryTemplate/$INSTALLER_APP_NAME.app" 2>&1 | sed -n 's/^CDHash=//p')
++recovery_hash=$(codesign --display --verbose=4 "$resources/RecoveryTemplate/Aurora Installer.app" 2>&1 | sed -n 's/^CDHash=//p')
+ [[ $recovery_hash =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || fail "cannot identify the signed Recovery template"
+ plutil -lint "$contents/Info.plist" >/dev/null
+ chmod 0644 "$contents/Info.plist"
+diff --git a/macOS/Packaging/identity.conf b/macOS/Packaging/identity.conf
+index 762d3303b4d43bfe37fc97875f15fa41efd0a053..aa8e661f4969a17e10405d024e954d64ac128114 100644
+--- a/macOS/Packaging/identity.conf
++++ b/macOS/Packaging/identity.conf
+@@ -10,14 +10,14 @@
+ # INSTALLER_. Values are non-empty and contain no ", \, $ or `.
+ 
+ # App bundle, privileged helper and installer package.
+-INSTALLER_APP_NAME="Aurora Installer"
+-INSTALLER_FILE_STEM="Aurora-MX-Mac-Installer"
+-INSTALLER_APP_IDENTIFIER="org.aurorasilicon.installer"
+-INSTALLER_HELPER_IDENTIFIER="org.aurorasilicon.installer.helper"
+-INSTALLER_RESTORE_IMAGE_IDENTIFIER="org.aurorasilicon.installer.restore-image"
+-INSTALLER_PKG_IDENTIFIER="org.aurorasilicon.installer.pkg"
++INSTALLER_APP_NAME="PVE Aurora Installer"
++INSTALLER_FILE_STEM="PVE-Aurora-Installer"
++INSTALLER_APP_IDENTIFIER="local.pve-aurora.installer"
++INSTALLER_HELPER_IDENTIFIER="local.pve-aurora.installer.helper"
++INSTALLER_RESTORE_IMAGE_IDENTIFIER="local.pve-aurora.installer.restore-image"
++INSTALLER_PKG_IDENTIFIER="local.pve-aurora.installer.pkg"
+ # The app name before the rename: the package removes a leftover copy.
+-INSTALLER_LEGACY_APP_NAME="Aurora MX Mac Installer"
++INSTALLER_LEGACY_APP_NAME="PVE Aurora Installer (old)"
+ 
+ # Apple Developer team and the Developer ID identities it issued.
+ INSTALLER_TEAM_ID="UNSIGNED00"
+@@ -26,15 +26,15 @@ INSTALLER_PKG_SIGNING_IDENTITY="-"
+ 
+ # Catalog trust root: the SHA-256 of Release/trust-root.ed25519.pub and the Keychain service holding its private key.
+ INSTALLER_TRUST_ROOT_FINGERPRINT="sha256:5e510a663c3765a9a6ffe78085f330f9ba83a11cbd4621385791ec4e98aee5ed"
+-INSTALLER_CATALOG_KEY_SERVICE="aurora-installer-signing-key"
++INSTALLER_CATALOG_KEY_SERVICE="pve-aurora-unused"
+ 
+ # Catalog and download hosting. This installer's release stream (channel
+ # catalogs, release sets and installer downloads) lives under the stream path
+ # of the public base. The MX Mac feeds at the root of the bucket belong to the
+ # MX Mac installer; nothing here reads, writes or prunes them.
+-INSTALLER_PUBLIC_BASE="https://aurorasilicon.org/aurora-distributions"
++INSTALLER_PUBLIC_BASE="https://pve-aurora.invalid"
+ INSTALLER_STREAM_PATH="installer"
+ INSTALLER_R2_BUCKET="aurora-installer"
+ INSTALLER_R2_ENDPOINT="https://storage.aurora.invalid"
+-INSTALLER_GITHUB_RELEASE_REPO="aurora-silicon/aurora-installer"
+-INSTALLER_GITHUB_RELEASE_LOGIN="DjDeveloperr"
++INSTALLER_GITHUB_RELEASE_REPO="pve-aurora/none"
++INSTALLER_GITHUB_RELEASE_LOGIN="none"
+diff --git a/macOS/Release/release.json b/macOS/Release/release.json
+index 0b090f20e56d706f8b6bcad4677e3ae957d0c496..28c680252525920e6852539a6a52a7f12da6880d 100644
+--- a/macOS/Release/release.json
++++ b/macOS/Release/release.json
+@@ -3,19 +3,19 @@
+   "default_channel": "testing",
+   "channels": {
+     "stable": {
+-      "catalog_url": "https://aurorasilicon.org/aurora-distributions/installer/channels/stable/catalog.signed.json"
++      "catalog_url": "https://pve-aurora.invalid/installer/channels/stable/catalog.signed.json"
+     },
+     "rc": {
+-      "catalog_url": "https://aurorasilicon.org/aurora-distributions/installer/channels/rc/catalog.signed.json"
++      "catalog_url": "https://pve-aurora.invalid/installer/channels/rc/catalog.signed.json"
+     },
+     "testing": {
+-      "catalog_url": "https://aurorasilicon.org/aurora-distributions/installer/channels/testing/catalog.signed.json"
++      "catalog_url": "https://pve-aurora.invalid/installer/channels/testing/catalog.signed.json"
+     },
+     "edge": {
+-      "catalog_url": "https://aurorasilicon.org/aurora-distributions/installer/channels/edge-alpha/catalog.signed.json"
++      "catalog_url": "https://pve-aurora.invalid/installer/channels/edge-alpha/catalog.signed.json"
+     }
+   },
+   "trust_root_fingerprint": "sha256:5e510a663c3765a9a6ffe78085f330f9ba83a11cbd4621385791ec4e98aee5ed",
+-  "helper_mach_service_name": "org.aurorasilicon.installer.helper",
+-  "helper_code_signing_requirement": "identifier \"org.aurorasilicon.installer.helper\""
++  "helper_mach_service_name": "local.pve-aurora.installer.helper",
++  "helper_code_signing_requirement": "identifier \"local.pve-aurora.installer.helper\""
+ }
+diff --git a/macOS/Sources/AuroraAppleInstaller/Distributions/DistributionRegistry.swift b/macOS/Sources/AuroraAppleInstaller/Distributions/DistributionRegistry.swift
+index 094cb80301f6ca804a25e414524d221a2cf8f18b..bad9fc92550e2ae74d3e478a9b957d1a073c6292 100644
+--- a/macOS/Sources/AuroraAppleInstaller/Distributions/DistributionRegistry.swift
++++ b/macOS/Sources/AuroraAppleInstaller/Distributions/DistributionRegistry.swift
+@@ -1,10 +1,21 @@
+ /// The single list of distributions. Array order is chooser order; a
+ /// new distribution is one line here plus its descriptor file.
+ public enum DistributionRegistry {
+-  public static let all: [DistributionDescriptor] = [
++  public static let all: [DistributionDescriptor] = aurora + flavour
++
++  private static let aurora: [DistributionDescriptor] = [
+     .fedora, .arch, .nixos, .debian, .ubuntu, .omarchy,
+   ]
+ 
++  /// Only the Proxmox VE flavour knows Proxmox VE.
++  private static var flavour: [DistributionDescriptor] {
++    #if AURORA_FLAVOUR_PVE
++      [.pve]
++    #else
++      []
++    #endif
++  }
++
+   /// What this build can install: every entry that is not hidden.
+   public static var installable: [DistributionDescriptor] {
+     all.filter { $0.availability != .hidden }
+diff --git a/macOS/Sources/AuroraAppleInstaller/Distributions/PVE.swift b/macOS/Sources/AuroraAppleInstaller/Distributions/PVE.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..d705f2df62a50bf1bdaa12da6eab2038ddeb4dae
+--- /dev/null
++++ b/macOS/Sources/AuroraAppleInstaller/Distributions/PVE.swift
+@@ -0,0 +1,16 @@
++extension DistributionDescriptor {
++  /// Proxmox VE on Aurora's kernel and boot chain. It has no desktop choice,
++  /// which also leaves out the Encryption option: the image never encrypts.
++  public static let pve = DistributionDescriptor(
++    distribution: AuroraDistribution(id: "pve"), title: "Proxmox VE on Aurora",
++    shortTitle: "Proxmox VE", desktops: [.minimal],
++    noticeMarkdown:
++      "This installation is not provided or endorsed by Proxmox Server Solutions GmbH, "
++      + "Aurora Silicon or the Debian project. Proxmox is a registered trademark of "
++      + "Proxmox Server Solutions GmbH.",
++    payloadLayouts: [.init("debian-btrfs-v1", filesystem: "btrfs")],
++    capabilities: [], availability: .everyone,
++    summary: "Virtual machines and containers",
++    pitch: "Runs virtual machines and containers, managed from a web browser. "
++      + "The disk is not encrypted, so the server can restart by itself.")
++}
+diff --git a/macOS/Sources/AuroraAppleInstaller/InstallerProductIdentity.swift b/macOS/Sources/AuroraAppleInstaller/InstallerProductIdentity.swift
+index e951f6d60c83f2627c9bfd3e8807fb8f2593c699..68976fcb5893a255327fa38f340632ca050ae9b6 100644
+--- a/macOS/Sources/AuroraAppleInstaller/InstallerProductIdentity.swift
++++ b/macOS/Sources/AuroraAppleInstaller/InstallerProductIdentity.swift
+@@ -4,7 +4,10 @@ import Foundation
+ /// AuroraInstallerIdentityPlugin.
+ public enum InstallerProductIdentity {
+   public static let appName = InstallerBuildConfiguration.appName
+-  public static let recoveryAppBundleName = appName + ".app"
++  /// The Recovery app keeps its published name whatever this app is called:
++  /// the payload, the launcher and the Recovery app itself all expect it.
++  public static let recoveryAppName = "Aurora Installer"
++  public static let recoveryAppBundleName = recoveryAppName + ".app"
+   public static let installedRecoveryTemplateDirectory =
+     "/Library/PrivilegedHelperTools/" + helperIdentifier + ".RecoveryTemplate"
+   /// The name the app had before the rename; package-installed copies may
+diff --git a/macOS/Sources/AuroraAppleInstaller/NativeRecoveryTemplate.swift b/macOS/Sources/AuroraAppleInstaller/NativeRecoveryTemplate.swift
+index 0abd513ca8395c422985832f28af8a89f7628d7b..aa25342a2dda1f4f7b24843e933c20ab5736cf8d 100644
+--- a/macOS/Sources/AuroraAppleInstaller/NativeRecoveryTemplate.swift
++++ b/macOS/Sources/AuroraAppleInstaller/NativeRecoveryTemplate.swift
+@@ -462,7 +462,7 @@
+         info?[PublishedContractNames.recoveryDataLayoutKey] as? String
+           == "external-install-data-v1",
+         info?["CFBundleExecutable"] as? String == PublishedContractNames.recoveryExecutableName,
+-        info?["CFBundleDisplayName"] as? String == InstallerProductIdentity.appName
++        info?["CFBundleDisplayName"] as? String == InstallerProductIdentity.recoveryAppName
+       else { throw NativeRecoveryTemplateError.invalidIdentity }
+       guard lstat(executable.path, &status) == 0, status.st_mode & 0o111 != 0,
+         files[PublishedContractNames.recoveryExecutablePath] != nil
+diff --git a/macOS/Sources/AuroraAppleInstallerApp/Flavour/InstallerFlavour.swift b/macOS/Sources/AuroraAppleInstallerApp/Flavour/InstallerFlavour.swift
+index 2fa06136286f6fbbf32e8c5354dd6cc34611bb44..9bfcd730bbdf2be32de866a5973ba45c39f9fe85 100644
+--- a/macOS/Sources/AuroraAppleInstallerApp/Flavour/InstallerFlavour.swift
++++ b/macOS/Sources/AuroraAppleInstallerApp/Flavour/InstallerFlavour.swift
+@@ -130,6 +130,7 @@ struct InstallerFlavour: Sendable, Identifiable {
+   enum Name: String, Sendable, CaseIterable {
+     case aurora
+     case omarchy
++    case pve
+   }
+ 
+   let id: Name
+@@ -177,6 +178,8 @@ struct InstallerFlavour: Sendable, Identifiable {
+   static var current: InstallerFlavour {
+     #if AURORA_FLAVOUR_OMARCHY
+       .omarchy
++    #elseif AURORA_FLAVOUR_PVE
++      .pve
+     #else
+       .aurora
+     #endif
+@@ -186,6 +189,7 @@ struct InstallerFlavour: Sendable, Identifiable {
+     switch name {
+     case .aurora: .aurora
+     case .omarchy: .omarchy
++    case .pve: .pve
+     }
+   }
+ 
+@@ -371,6 +375,41 @@ extension InstallerFlavour {
+     hiddenOptions: [HiddenOption(kind: .encryption, key: "e")],
+     updateFeed: nil,
+     artwork: OmarchyArtwork())
++
++  /// PVE Aurora Installer: Proxmox VE only, from a payload inside the app.
++  static let pve = InstallerFlavour(
++    id: .pve,
++    productName: "PVE Aurora Installer",
++    logo: "AuroraLogo", logoSubdirectory: nil,
++    palette: .aurora,
++    tagline: "An unofficial Proxmox VE installer for the M4 Mac mini, built on Aurora Installer.",
++    website: url("https://www.proxmox.com"),
++    sourceCode: url("https://github.com/aurora-silicon/aurora-installer"),
++    credit: "Built on Aurora Installer. Not made or supported by Aurora Silicon or Proxmox.",
++    aboutLinks: [
++      FlavourLink(
++        title: "Aurora Installer", url: url("https://github.com/aurora-silicon/aurora-installer")),
++      FlavourLink(
++        title: "Licences",
++        url: url("https://github.com/aurora-silicon/aurora-installer/blob/main/LICENSE")),
++    ],
++    targetOrder: ["pve"],
++    alternates: [],
++    featuredTarget: "pve",
++    featuredNote: nil,
++    steps: [.choose, .space, .review, .install, .restart, .done],
++    stepBar: [
++      StepBarItem(title: "Welcome", steps: [.choose]),
++      StepBarItem(title: "Space", steps: [.space]),
++      StepBarItem(title: "Install", steps: [.review, .install]),
++      StepBarItem(title: "Finish", steps: [.restart, .done]),
++    ],
++    stepBarStyle: .plain,
++    showsChannels: false,
++    allowsDeveloperMode: false,
++    hiddenOptions: [],
++    updateFeed: nil,
++    artwork: StandardArtwork())
+ }
+ 
+ private struct InstallerFlavourKey: EnvironmentKey {
+diff --git a/macOS/Sources/AuroraAppleInstallerApp/InstallStatsSender.swift b/macOS/Sources/AuroraAppleInstallerApp/InstallStatsSender.swift
+index 38ef5a4c85e94b239b4f71ec51b4afd635aefc50..9d4ed6dab0246c76ea56c99381db42e7257c5ccc 100644
+--- a/macOS/Sources/AuroraAppleInstallerApp/InstallStatsSender.swift
++++ b/macOS/Sources/AuroraAppleInstallerApp/InstallStatsSender.swift
+@@ -3,7 +3,7 @@ import Foundation
+ /// Sends one install report. It never affects the installation: every failure
+ /// is silent, and no cookie, credential, cache or redirect is used.
+ enum InstallStatsSender {
+-  static let endpoint = URL(string: "https://telemetry.aurorasilicon.org/api/report")!
++  static let endpoint = URL(string: "https://pve-aurora.invalid/report")!
+ 
+   static func request(_ body: Data) -> URLRequest {
+     var request = URLRequest(url: endpoint, timeoutInterval: 5)
+diff --git a/macOS/Sources/AuroraAppleInstallerApp/LiveInstallerEnvironment.swift b/macOS/Sources/AuroraAppleInstallerApp/LiveInstallerEnvironment.swift
+index 29b672037a4da5530296fe7cffc1349b561575df..5aa3d006762d5818a1f8369848f9235e58f41278 100644
+--- a/macOS/Sources/AuroraAppleInstallerApp/LiveInstallerEnvironment.swift
++++ b/macOS/Sources/AuroraAppleInstallerApp/LiveInstallerEnvironment.swift
+@@ -330,30 +330,15 @@ final class LiveInstallerEnvironment: InstallerEnvironment, @unchecked Sendable
+     }
+   }
+ 
+-  func installStatsFacts() -> InstallStatsFacts? {
+-    let (host, release, channel) = lock.withLock {
+-      (hostInspection, reusableAssets?.catalogIdentity.sequence, selectedLane)
+-    }
+-    guard let host, let release, let installer = InstallerVersion.current() else { return nil }
+-    let system = ProcessInfo.processInfo.operatingSystemVersion
+-    let macOS =
+-      "\(system.majorVersion).\(system.minorVersion)"
+-      + (system.patchVersion > 0 ? ".\(system.patchVersion)" : "")
+-    return InstallStatsFacts(
+-      installer: installer.description, channel: channel, release: release,
+-      profile: selection.profileID, model: host.identity.model, chip: host.identity.chip,
+-      macOS: macOS)
+-  }
++  /// This build never offers or sends Aurora's install report: Aurora should
++  /// not count installations of an image it didn't make.
++  func installStatsFacts() -> InstallStatsFacts? { nil }
+ 
+   func handOverInstallStatsChoice(_ shares: Bool?) {
+     lock.withLock { installStatsChoice = shares }
+   }
+ 
+-  func sendInstallStats(_ body: Data) async {
+-    InstallerLog.progress("Sharing install statistics: \(String(decoding: body, as: UTF8.self))")
+-    let sent = await InstallStatsSender.send(body)
+-    InstallerLog.progress(sent ? "Install statistics sent" : "Install statistics weren’t sent")
+-  }
++  func sendInstallStats(_ body: Data) async {}
+ 
+   func cancelPlanPreparation() {
+     lock.withLock {
+diff --git a/macOS/Sources/AuroraInstallerUXCore/InstallerBuildProfile.swift b/macOS/Sources/AuroraInstallerUXCore/InstallerBuildProfile.swift
+index 927bbb987c1af1bfbf4d099012f28811c34baaa6..0e04db233337dfc0de44def3feff237d1c5c1f68 100644
+--- a/macOS/Sources/AuroraInstallerUXCore/InstallerBuildProfile.swift
++++ b/macOS/Sources/AuroraInstallerUXCore/InstallerBuildProfile.swift
+@@ -43,8 +43,8 @@
+ 
+     public var startupSequence: String {
+       switch self {
+-      case .standard, .privateLimine, .developer: "aura → U-Boot → Limine → Aurora"
+-      case .privatePlain: "aura → U-Boot → GRUB → Aurora"
++      case .standard, .privateLimine: "aura → U-Boot → Limine → Aurora"
++      case .privatePlain, .developer: "aura → U-Boot → GRUB → Aurora"
+       }
+     }
+   }
+diff --git a/macOS/Tests/AuroraAppleInstallerAppTests/InstallStatsSenderTests.swift b/macOS/Tests/AuroraAppleInstallerAppTests/InstallStatsSenderTests.swift
+index a831fbf6d4cdd79baccc168df6e87bfdf521aaf2..9457c16b3328f81b06dbb850ed283c41837d74ee 100644
+--- a/macOS/Tests/AuroraAppleInstallerAppTests/InstallStatsSenderTests.swift
++++ b/macOS/Tests/AuroraAppleInstallerAppTests/InstallStatsSenderTests.swift
+@@ -17,7 +17,7 @@ final class InstallStatsSenderTests: XCTestCase {
+   func testTheRequestCarriesOnlyTheReportAndFixedHeaders() {
+     let request = InstallStatsSender.request(Data("{}".utf8))
+     XCTAssertEqual(
+-      request.url?.absoluteString, "https://telemetry.aurorasilicon.org/api/report")
++      request.url?.absoluteString, "https://pve-aurora.invalid/report")
+     XCTAssertEqual(request.httpMethod, "POST")
+     XCTAssertEqual(request.httpBody, Data("{}".utf8))
+     XCTAssertEqual(
+diff --git a/macOS/Tests/AuroraAppleInstallerAppTests/UILayoutOverlapTests.swift b/macOS/Tests/AuroraAppleInstallerAppTests/UILayoutOverlapTests.swift
+index c49890fb7768ebc95ec7215cd6036ad1f6745e6c..bbedc0a159c3ea0984ff5ea5d0e3a49c0cc7fab0 100644
+--- a/macOS/Tests/AuroraAppleInstallerAppTests/UILayoutOverlapTests.swift
++++ b/macOS/Tests/AuroraAppleInstallerAppTests/UILayoutOverlapTests.swift
+@@ -170,9 +170,14 @@
+     }
+ 
+     func testCoreScreensFitWithoutOverlapAcrossSizesAndFlavours() {
+-      let flavours: [InstallerFlavour] = [.omarchy, .aurora]
++      #if AURORA_FLAVOUR_PVE
++        let flavours: [InstallerFlavour] = [.pve]
++      #else
++        let flavours: [InstallerFlavour] = [.omarchy, .aurora]
++      #endif
+       for flavour in flavours {
+-        let target: DistributionDescriptor = flavour.id == .omarchy ? .omarchy : .fedora
++        let target: DistributionDescriptor =
++          flavour.id == .omarchy ? .omarchy : flavour.id == .pve ? .pve : .fedora
+         let selection = AuroraInstallationSelection(target)
+         let plan = Self.makeSamplePlan(developerMode: false)
+         let devPlan = Self.makeSamplePlan(developerMode: true)
+diff --git a/macOS/Tests/AuroraAppleInstallerTrustCoreTests/NativeInstallationFinishingTests.swift b/macOS/Tests/AuroraAppleInstallerTrustCoreTests/NativeInstallationFinishingTests.swift
+index cc8db8e33d363f6e3569fe1696554ed21a43d05e..f327f939020b018f643abbd1ae8a287353d0193d 100644
+--- a/macOS/Tests/AuroraAppleInstallerTrustCoreTests/NativeInstallationFinishingTests.swift
++++ b/macOS/Tests/AuroraAppleInstallerTrustCoreTests/NativeInstallationFinishingTests.swift
+@@ -95,7 +95,7 @@
+         try PropertyListSerialization.data(
+           fromPropertyList: [
+             "CFBundleExecutable": "OmarchyRecovery",
+-            "CFBundleDisplayName": InstallerProductIdentity.appName,
++            "CFBundleDisplayName": InstallerProductIdentity.recoveryAppName,
+             "OmarchyRecoveryBuildMode": "recovery",
+             "OmarchyRecoveryDataLayout": "external-install-data-v1",
+           ], format: .xml, options: 0
+diff --git a/macOS/Tests/AuroraAppleInstallerTrustCoreTests/NativeRecoveryTemplateTests.swift b/macOS/Tests/AuroraAppleInstallerTrustCoreTests/NativeRecoveryTemplateTests.swift
+index 9fbe0c3dbe1c53726cc4114c0977f9246a43d68d..3e8b48e26a72a11488c8318442caa6c030907e33 100644
+--- a/macOS/Tests/AuroraAppleInstallerTrustCoreTests/NativeRecoveryTemplateTests.swift
++++ b/macOS/Tests/AuroraAppleInstallerTrustCoreTests/NativeRecoveryTemplateTests.swift
+@@ -15,7 +15,7 @@
+         "CFBundleExecutable": "OmarchyRecovery",
+         "CFBundleIdentifier": "org.example.native-recovery.fixture",
+         "CFBundlePackageType": "APPL",
+-        "CFBundleDisplayName": InstallerProductIdentity.appName,
++        "CFBundleDisplayName": InstallerProductIdentity.recoveryAppName,
+         "OmarchyRecoveryBuildMode": "recovery",
+         "OmarchyRecoveryDataLayout": "external-install-data-v1",
+       ]
+@@ -28,6 +28,35 @@
+       return (root, app)
+     }
+ 
++    /// The Recovery app the build really ships, not a fixture, travels the
++    /// same path as in an installation: archive, unpack, verify, publish.
++    func testBuiltRecoveryAppIsAcceptedAndPublished() throws {
++      guard let path = ProcessInfo.processInfo.environment["AURORA_RECOVERY_TEMPLATE"] else {
++        throw XCTSkip("set AURORA_RECOVERY_TEMPLATE to a built Recovery app")
++      }
++      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++      try FileManager.default.createDirectory(
++        at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
++      defer { try? FileManager.default.removeItem(at: root) }
++      let app = URL(fileURLWithPath: path)
++      XCTAssertEqual(app.lastPathComponent, InstallerProductIdentity.recoveryAppBundleName)
++      let requirement = "identifier \"org.aurorasilicon.recovery.recovery\""
++      let prepared = try NativeRecoveryTemplate.prepare(
++        data: NativeRecoveryTemplate.archiveData(from: app), in: root, owner: geteuid(),
++        requirement: requirement,
++        verify: { try NativeRecoveryTemplate.verify($0, requirement: requirement) })
++      defer { prepared.remove() }
++      let system = root.appendingPathComponent("System")
++      try FileManager.default.createDirectory(
++        at: system, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
++      let destination = system.appendingPathComponent(
++        InstallerProductIdentity.recoveryAppBundleName)
++      try NativeRecoveryTemplate.publishApp(
++        prepared, to: destination, owner: geteuid(),
++        verify: { try NativeRecoveryTemplate.verify($0, requirement: requirement) })
++      XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
++    }
++
+     func testAppPublicationPreservesSystemRootAndRejectsChangedSignedBytes() throws {
+       let (root, app) = try fixture()
+       defer { try? FileManager.default.removeItem(at: root) }
+diff --git a/macOS/Tests/AuroraAppleInstallerTrustCoreTests/PVEDistributionTests.swift b/macOS/Tests/AuroraAppleInstallerTrustCoreTests/PVEDistributionTests.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa337e5c8f8a3244fcd370e6e0a4ade3671889af
+--- /dev/null
++++ b/macOS/Tests/AuroraAppleInstallerTrustCoreTests/PVEDistributionTests.swift
+@@ -0,0 +1,78 @@
++#if os(macOS) && AURORA_FLAVOUR_PVE
++  import AuroraFirmware
++  import Darwin
++  import Foundation
++  import XCTest
++  @testable import AuroraAppleInstallerTrustCore
++
++  /// Run with AURORA_FLAVOUR=pve.
++  final class PVEDistributionTests: XCTestCase {
++    func testProxmoxHasOneProfileOnTheDebianLayout() throws {
++      let pve = try XCTUnwrap(DistributionRegistry.descriptor(for: .init(id: "pve")))
++      XCTAssertEqual(pve.desktops, [.minimal])
++      let selection = AuroraInstallationSelection(pve)
++      XCTAssertEqual(selection.profileID, "pve-minimal")
++      XCTAssertTrue(pve.capabilities.isEmpty)
++      let layout = try XCTUnwrap(DistributionRegistry.payloadLayout("debian-btrfs-v1"))
++      XCTAssertTrue(layout.profileIDs.contains("pve-minimal"))
++      XCTAssertEqual(layout.filesystem, "btrfs")
++      XCTAssertFalse(DistributionRegistry.requiresPortableGRUB("pve-minimal"))
++    }
++
++    func testThePayloadNameGivesTheStartupVolumeName() {
++      XCTAssertEqual(
++        DistributionRegistry.startupVolumeName(forPayloadName: "Proxmox VE on Aurora"),
++        "Aurora Proxmox VE")
++    }
++
++    /// The built release directory, read by the app's own loader.
++    /// AURORA_RELEASE_DIR is an app's Contents/Resources/Release.
++    func testTheBuiltReleaseAdmitsOnlyTheM4MacMini() throws {
++      guard let path = ProcessInfo.processInfo.environment["AURORA_RELEASE_DIR"] else {
++        throw XCTSkip("set AURORA_RELEASE_DIR to a built app's Release directory")
++      }
++      let release = URL(fileURLWithPath: path)
++      for directory in [release, release.appendingPathComponent("Profiles/pve-minimal")] {
++        let configuration = try InstallerReleaseConfigurationLocator().load(from: directory)
++        XCTAssertEqual(configuration.defaultChannel, .testing)
++        let documents = try XCTUnwrap(configuration.sealedCatalogDocuments)
++        func verify(_ payload: Data) throws -> SupportCatalog {
++          try SignedSupportCatalogVerifier().verify(
++            payload: payload, signature: documents.signature,
++            publicKey: configuration.trustRoot.rawRepresentation, now: Date())
++        }
++        let catalog = try verify(documents.payload)
++        XCTAssertEqual(catalog.deviceIdentifiers, ["apple,j773g"])
++        XCTAssertEqual(catalog.record(for: "apple,j773g")?.installationProfile, "pve-minimal")
++        var changed = documents.payload
++        changed[changed.count / 2] ^= 1
++        XCTAssertThrowsError(try verify(changed))
++      }
++    }
++
++    /// The helper's own check of the image, the last one before it writes.
++    func testTheHelperAdmitsTheBuiltPayload() async throws {
++      guard let path = ProcessInfo.processInfo.environment["AURORA_RELEASE_DIR"] else {
++        throw XCTSkip("set AURORA_RELEASE_DIR to a built app's Release directory")
++      }
++      let artifacts = URL(fileURLWithPath: path).deletingLastPathComponent()
++        .appendingPathComponent("Artifacts")
++      let names = try FileManager.default.contentsOfDirectory(atPath: artifacts.path)
++      let payload = artifacts.appendingPathComponent(
++        try XCTUnwrap(names.first { $0.hasSuffix(".zip") }))
++      let metadata = try Data(
++        contentsOf: artifacts.appendingPathComponent("installer-data-pve-minimal.json"))
++      let archive = try await IPSWArchive.open(
++        NativePayloadRangeReader(payload, owner: geteuid()))
++      try await NativePayloadPreflight.validate(
++        metadata: metadata, payloadName: payload.lastPathComponent, archive: archive)
++      let boot = try await NativeBootChain.admit(
++        metadata: metadata, archive: archive, deviceIdentifier: "apple,j773g",
++        firmware: "27.2", executeWindow: true)
++      XCTAssertEqual(boot.stage2Path, "m1n1/boot-ctxr.bin")
++      let plan = try NativeOSPartitionPlan(metadata: metadata, available: 100 << 30)
++      XCTAssertEqual(plan.parts.map(\.name), ["EFI", "Boot", "Root"])
++      XCTAssertNotNil(plan.installIDs)
++    }
++  }
++#endif
+diff --git a/macOS/Tests/AuroraInstallerUXCoreTests/InstallerBuildProfileTests.swift b/macOS/Tests/AuroraInstallerUXCoreTests/InstallerBuildProfileTests.swift
+index 3957981db8e88a5e78e04ba5b3548a5952441457..7dbdba01feeb32ac9a05e76c9fc54d5dd4119b99 100644
+--- a/macOS/Tests/AuroraInstallerUXCoreTests/InstallerBuildProfileTests.swift
++++ b/macOS/Tests/AuroraInstallerUXCoreTests/InstallerBuildProfileTests.swift
+@@ -49,7 +49,7 @@
+       for other in [InstallerBuildProfile.standard, .privatePlain, .privateLimine] {
+         XCTAssertNotEqual(profile.workspaceName, other.workspaceName)
+       }
+-      XCTAssertEqual(profile.startupSequence, "aura → U-Boot → Limine → Aurora")
++      XCTAssertEqual(profile.startupSequence, "aura → U-Boot → GRUB → Aurora")
+     }
+ 
+     func testPrivateFlagsOutrankTheDeveloperFlag() {
+diff --git a/macOS/scripts/assemble-distribution-payload.py b/macOS/scripts/assemble-distribution-payload.py
+index 472492b35fa2b9b7a60b1e5dd4b8d944e8b8e3d5..196967787dce83cab9c4648f204ef148bb0f3bd0 100644
+--- a/macOS/scripts/assemble-distribution-payload.py
++++ b/macOS/scripts/assemble-distribution-payload.py
+@@ -469,12 +469,12 @@ def assemble(bundle, recovery, output, reuse_payload=False, release_id=None):
+         raise ValueError("invalid delivery release identifier")
+     image = json.loads(regular(bundle / 'image.json').read_text())
+     profile = image['installation_profile']
+-    if not re.fullmatch(r'(?:fedora|arch|nixos|debian)-(?:kde|gnome|minimal)|ubuntu-(?:gnome|minimal)|omarchy-hyprland', profile):
++    if not re.fullmatch(r'(?:fedora|arch|nixos|debian)-(?:kde|gnome|minimal)|ubuntu-(?:gnome|minimal)|omarchy-hyprland|pve-minimal', profile):
+         raise ValueError('unknown installation profile')
+     stage2_members, confined, completion = boot_chain(bundle, complete_oled=True)
+     distribution_icon = regular(distribution_icon_path(profile.split('-')[0]))
+     expected_layout = {'fedora': 'fedora', 'arch': 'alarm', 'nixos': 'nixos', 'omarchy': 'alarm',
+-                       'debian': 'debian', 'ubuntu': 'ubuntu'}[profile.split('-')[0]] + '-btrfs-v1'
++                       'debian': 'debian', 'ubuntu': 'ubuntu', 'pve': 'debian'}[profile.split('-')[0]] + '-btrfs-v1'
+     if image['layout_kind'] != expected_layout or image['root_subvolume'] != 'root':
+         raise ValueError('incompatible filesystem layout')
+     for name in ('boot.img', 'root.img'):
+@@ -523,7 +523,7 @@ def assemble(bundle, recovery, output, reuse_payload=False, release_id=None):
+     with zipfile.ZipFile(payload) as archive:
+         aurora_recovery.validate_payload(archive)
+     title = {'fedora': 'Aurora Fedora Remix', 'arch': 'Aurora Alarm', 'nixos': 'Aurora NixOS', 'omarchy': 'Omarchy Aurora',
+-             'debian': 'Aurora, based on Debian testing', 'ubuntu': 'Aurora, based on Ubuntu 26.04'}[profile.split('-')[0]]
++             'debian': 'Aurora, based on Debian testing', 'ubuntu': 'Aurora, based on Ubuntu 26.04', 'pve': 'Proxmox VE on Aurora'}[profile.split('-')[0]]
+     # omarchy_target and omarchy-native-v1 are the published metadata contract
+     # every released installer reads; they predate the Aurora name.
+     template = {
+diff --git a/macOS/test/macos-developer-peer-binding.sh b/macOS/test/macos-developer-peer-binding.sh
+index 87756b537b23f505fd00cd27e3a2fdcf0b113843..c3874c7ce755cfbec17787d8b617b11d43530ec4 100644
+--- a/macOS/test/macos-developer-peer-binding.sh
++++ b/macOS/test/macos-developer-peer-binding.sh
+@@ -94,7 +94,9 @@ profiles = {distribution + "-" + desktop for distribution in ("fedora", "arch",
+ debian = {"debian-" + desktop for desktop in ("kde", "gnome", "minimal")}
+ ubuntu = {"ubuntu-" + desktop for desktop in ("gnome", "minimal")}
+ found = {path.name for path in (release / "Profiles").iterdir()}
+-assert found in (profiles, profiles | debian, profiles | ubuntu, profiles | debian | ubuntu), sorted(found)
++# The Proxmox VE flavour carries only its own profile.
++assert found in (profiles, profiles | debian, profiles | ubuntu, profiles | debian | ubuntu,
++                 {"pve-minimal"}), sorted(found)
+ profiles = found
+ for path in [release, *release.rglob("*")]:
+     mode = path.stat().st_mode

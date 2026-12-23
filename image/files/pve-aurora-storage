@@ -1,0 +1,10 @@
+#!/bin/bash
+# Once: add the Btrfs storage for VM and container disks, as the Proxmox VE
+# installer does on a Btrfs root.
+set -euo pipefail
+state=/var/lib/pve-aurora
+for _ in $(seq 60); do [[ ! -d /etc/pve/local/ ]] || break; sleep 1; done
+if ! pvesm status 2>/dev/null | awk '{ print $1 }' | grep -qx local-btrfs; then
+  pvesm add btrfs local-btrfs --path /var/lib/pve/local-btrfs --content images,rootdir
+fi
+touch "$state/storage-done"

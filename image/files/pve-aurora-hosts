@@ -1,0 +1,23 @@
+#!/bin/bash
+# Proxmox VE needs its host name to resolve to a real address, never loopback.
+# Keep one marked line of /etc/hosts at vmbr0's address. An owner who removes
+# the marker, or names the host on another line, manages the file themselves.
+# usage: pve-aurora-hosts [ADDRESS]
+set -euo pipefail
+marker='# managed by pve-aurora-hosts'
+hosts=/etc/hosts
+name=$(</etc/hostname)
+name=${name%%.*}
+address=${1:-$(ip -4 -o addr show dev vmbr0 scope global 2>/dev/null | awk '{ sub("/.*", "", $4); print $4; exit }')}
+current=$(awk -v marker="$marker" 'index($0, marker) { print $1; exit }' "$hosts")
+if [[ -z $current && -e /var/lib/pve-aurora/setup-done ]]; then exit 0; fi
+# With no network yet, keep the last address, or the Proxmox installer's default.
+address=${address:-${current:-192.168.100.2}}
+line="$address $name.local $name $marker"
+if grep -qxF -- "$line" "$hosts"; then exit 0; fi
+new=$(mktemp /etc/hosts.XXXXXX)
+grep -vF -- "$marker" "$hosts" > "$new" || true
+printf '%s\n' "$line" >> "$new"
+chmod 0644 "$new"
+mv -f "$new" "$hosts"
+/usr/bin/pvebanner || true

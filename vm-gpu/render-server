@@ -1,0 +1,2 @@
+#!/bin/sh
+o=/opt/aurora-gpu; exec $o/lib/ld-linux-aarch64.so.1 --library-path $o/lib $o/bin/virgl_render_server "$@"

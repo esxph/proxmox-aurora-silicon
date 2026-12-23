@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Check out/PVE Aurora Installer.app without installing or running it.
+
+- the payload, its metadata and the signed catalog inside the app belong together;
+- the native installer's own planner accepts a simulated base M4 Mac mini on
+  macOS 27.2, and refuses the Macs and situations it should;
+- nothing in the app points at Aurora's update or report servers.
+
+The disk layouts are simulated. This never touches a disk of this Mac.
+"""
+import copy
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+HERE = Path(__file__).resolve().parent.parent
+MACOS = HERE / 'src/macOS'
+sys.path.insert(0, str(MACOS / 'test/conformance'))
+import conformance  # noqa: E402
+
+app = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'out/PVE Aurora Installer.app'
+resources = app / 'Contents/Resources'
+artifacts = resources / 'Artifacts'
+dry_run = next(p for p in (MACOS / '.build/release/InstallerDryRun', MACOS / '.build/debug/InstallerDryRun')
+               if p.exists())
+constraints = json.loads((MACOS / 'test/conformance/fixtures/constraints.json').read_text())
+air = json.loads((MACOS / 'test/conformance/fixtures/machines/j713.json').read_text())
+failures = 0
+
+
+def check(name, passed, detail=''):
+    global failures
+    failures += not passed
+    print(('PASS ' if passed else 'FAIL ') + name + (': ' + detail if detail else ''))
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def mac(board='j773g', macos='27.2', disk=256, free=150):
+    """A Mac whose internal disk holds only macOS. The M4 MacBook Air in
+    Aurora's records has the same chip; its Linux partitions are dropped."""
+    fixture = copy.deepcopy(air)
+    fixture['device_identifier'] = 'apple,' + board
+    fixture['firmware']['system_os'] = macos
+    size = {256: 251000193024, 512: 500277792768}[disk]
+    parts = fixture['disk']['partitions']
+    isc, system, recovery = parts[0], parts[1], parts[-1]
+    recovery['offset'] = size - 20480 - recovery['size']
+    system['size'] = system['apfs']['capacity'] = recovery['offset'] - system['offset']
+    system['apfs']['free'] = free * 10**9
+    fixture['disk'].update(size=size, partitions=[isc, system, recovery])
+    return conformance.swift_machine(fixture, 'fresh', constraints)
+
+
+catalog = json.loads((resources / 'Release/catalog.json').read_text())
+model, = catalog['models']
+metadata = artifacts / model['metadataArtifact']['fileName']
+payload = artifacts / model['payloadArtifact']['fileName']
+check('catalog lists only the base M4 Mac mini', model['deviceIdentifier'] == 'apple,j773g')
+check('metadata in the app is the signed one', digest(metadata) == model['metadataDigest'])
+check('system image in the app is the signed one', digest(payload) == model['payloadDigest'])
+
+image = HERE.parent / 'image/out/image.json'
+with zipfile.ZipFile(payload) as archive:
+    for name, record in json.loads(image.read_text())['images'].items():
+        with archive.open(name) as stream:
+            check(f'{name} unpacks to exactly what image/ built',
+                  hashlib.file_digest(stream, 'sha256').hexdigest() == record['sha256'])
+
+
+def plan(name, machine):
+    path = HERE / 'out' / ('.machine-' + name + '.json')
+    path.write_text(json.dumps(machine))
+    try:
+        run = subprocess.run([str(dry_run), '--machine', str(path), '--metadata', str(metadata),
+                              '--payload-digest', model['payloadDigest'], '--esp-archive', str(payload)],
+                             capture_output=True, text=True)
+    finally:
+        path.unlink()
+    return json.loads(run.stdout) if run.returncode == 0 else {'error': run.stderr.strip()}
+
+
+if '--show' in sys.argv:
+    print(json.dumps(plan('mini', mac()), indent=1))
+    raise SystemExit
+
+
+def best(result):
+    return next((c['plan'] for c in result.get('candidates', []) if 'plan' in c), None)
+
+
+for disk, free in ((256, 150), (512, 300)):
+    result = plan(f'mini-{disk}', mac(disk=disk, free=free))
+    chosen = best(result)
+    name = f'M4 Mac mini, {disk} GB with {free} GB free, macOS 27.2'
+    check(name + ' gets a plan', chosen is not None and 'boot_chain' in result,
+          result.get('error') or result.get('boot_chain_error', ''))
+    if not chosen:
+        continue
+    layout = result['boot_chain']['esp_layout']
+    check('  its own boot files are chosen',
+          layout.get('esp/m1n1/boot-ctxr-j773g.bin') == 'm1n1/boot-ctxr.bin'
+          and layout.get('esp/m1n1/boot-j773g.bin') == 'm1n1/boot.bin')
+    macos = next(r for r in result['disk_layout']['regions'] if r['kind'] == 'macOS')
+    before, after = chosen['offset_bytes'], macos['offset_bytes'] + macos['length_bytes']
+    check('  macOS stays, in front of Proxmox, and nothing passes the end of its space',
+          before - macos['offset_bytes'] > (disk - 6 - free) * 10**9
+          and before + chosen['length_bytes'] <= after)
+    root = next(p for p in chosen['os_partitions'] if p['name'] == 'Root')['bytes']
+    print(f'       suggested: macOS {(before - macos["offset_bytes"]) / 1e9:.0f} GB, '
+          f'Proxmox {root / 1e9:.0f} GB')
+    check("  startup files come from Apple's own server",
+          result['firmware']['source_url'].startswith('https://updates.cdn-apple.com/'),
+          result['firmware']['version'])
+
+result = plan('full', mac(free=20))
+check('a Mac mini with only 20 GB free gets no plan', best(result) is None)
+result = plan('tahoe', mac(macos='26.6'))
+check('a Mac mini still on macOS 26.6 is refused', 'firmware_error' in result or best(result) is None,
+      str(result.get('firmware_error', result.get('unsupported_reason', '')))[:120])
+
+binaries = [app / 'Contents/MacOS/AuroraInstaller',
+            *(app / 'Contents/Library/LaunchServices').iterdir()]
+text = ''.join(subprocess.run(['strings', '-a', str(b)], capture_output=True, text=True).stdout
+               for b in binaries) + (resources / 'Release/release.json').read_text()
+for host in ('telemetry.aurorasilicon.org', 'aurorasilicon.org/aurora-distributions'):
+    check('no address for ' + host, host not in text)
+raise SystemExit(bool(failures))

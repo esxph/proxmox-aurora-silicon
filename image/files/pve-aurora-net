@@ -1,0 +1,36 @@
+#!/bin/bash
+# Before networking starts: make the per-machine SSH keys, and wait for the
+# Ethernet port that the bridge uses. On the first boot, use the port this Mac
+# really has if it is not called end0.
+set -euo pipefail
+interfaces=/etc/network/interfaces
+state=/var/lib/pve-aurora
+ssh-keygen -A
+
+wired() {
+  local path bus
+  for path in /sys/class/net/*; do
+    [[ -e $path/device && ! -e $path/wireless && ! -e $path/phy80211 ]] || continue
+    [[ $(<"$path/type") == 1 ]] || continue
+    bus=$(basename "$(readlink -f "$path/device/subsystem")")
+    [[ $bus == pci || $bus == virtio ]] || continue
+    basename "$path"
+  done
+}
+
+configured=$(awk '$1 == "bridge-ports" { print $2; exit }' "$interfaces")
+[[ -n $configured && $configured != none ]] || exit 0
+for _ in $(seq 40); do
+  [[ ! -e /sys/class/net/$configured ]] || exit 0
+  # Only the first boot may choose another port; later the owner's file wins.
+  if [[ ! -e $state/setup-done && -n $(wired) ]]; then
+    sleep 2
+    [[ ! -e /sys/class/net/$configured ]] || exit 0
+    port=$(wired | head -n1)
+    sed -i "s/\b$configured\b/$port/g" "$interfaces"
+    echo "vmbr0 uses $port"
+    exit 0
+  fi
+  sleep 0.5
+done
+echo "Ethernet port $configured did not appear" >&2

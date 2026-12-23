@@ -1,0 +1,17 @@
+#!/bin/bash
+# Build the bootable Proxmox VE image for Apple Silicon Macs.
+#
+#   image/build-image            (needs Docker on an arm64 machine)
+#
+# Writes image/out/filesystems.tar.zst (the filesystems Aurora's installer uses)
+# and image/out/aurora.raw (the same as one disk with 4096-byte sectors).
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+[[ ! -e out ]] || { echo 'image/out exists; move it away first' >&2; exit 1; }
+docker build -t pve-aurora-rootfs .
+docker build -t pve-aurora-builder - < Dockerfile.builder
+mkdir out
+container=$(docker create pve-aurora-rootfs)
+trap 'docker rm "$container" >/dev/null' EXIT
+docker export "$container" | docker run --rm -i --privileged -v "$PWD:/image:ro" -v "$PWD/out:/out" \
+  pve-aurora-builder bash /image/make-disk

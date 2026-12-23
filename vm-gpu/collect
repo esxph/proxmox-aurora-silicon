@@ -1,0 +1,10 @@
+#!/bin/sh
+# gather Aurora's graphics libraries and everything they need into one folder
+set -e
+L=/usr/lib/aarch64-linux-gnu; o=/vm/gpu; rm -rf $o; mkdir -p $o/lib/gbm $o/bin $o/share
+seeds="$L/libEGL.so.1 $L/libEGL_mesa.so.0 $L/libGL.so.1 $L/libGLX_mesa.so.0 $L/libOpenGL.so.0 $L/libGLESv2.so.2 $L/libgbm.so.1 $L/gbm/dri_gbm.so $L/libvulkan_aurora.so $L/libvulkan.so.1 $L/libvirglrenderer.so.1 $(ls $L/libgallium-*.so)"
+{ for s in $seeds /usr/libexec/virgl_render_server; do ldd $s | awk '$2=="=>" && $3 ~ /^\//{print $3} $1 ~ /^\//{print $1}'; done; for s in $seeds; do echo $s; done; for n in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libnss_files.so.2 libnss_dns.so.2; do [ -e $L/$n ] && echo $L/$n; done; } | grep -v '/gbm/' | sort -u | while read f; do cp -L $f $o/lib/$(basename $f); done
+cp -L $L/gbm/dri_gbm.so $o/lib/gbm/; cp -L /lib/ld-linux-aarch64.so.1 $o/lib/; cp /usr/libexec/virgl_render_server $o/bin/
+sed 's#"library_path": *"[^"]*"#"library_path": "/opt/aurora-gpu/lib/libvulkan_aurora.so"#' /usr/share/vulkan/icd.d/aurora_icd.json > $o/share/aurora_icd.json
+printf '{"file_format_version":"1.0.0","ICD":{"library_path":"/opt/aurora-gpu/lib/libEGL_mesa.so.0"}}\n' > $o/share/egl.json
+ls $o/lib | wc -l; du -sh $o; cat $o/share/aurora_icd.json

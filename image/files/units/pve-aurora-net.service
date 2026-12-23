@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare SSH keys and the Ethernet port for Proxmox VE
+DefaultDependencies=no
+After=local-fs.target ifupdown2-pre.service systemd-udevd.service
+Before=networking.service network.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/pve-aurora/pve-aurora-net
+
+[Install]
+WantedBy=multi-user.target

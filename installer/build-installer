@@ -1,0 +1,105 @@
+#!/bin/bash
+# Build out/PVE-Aurora-Installer.pkg from ../image/out and a pinned copy of
+# Aurora's installer plus pve-aurora.patch. Installs nothing on this Mac.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd -P)"
+source_url=https://github.com/aurora-silicon/aurora-installer.git
+source_commit=c6b0e4cb12c9aa20ff2b313b914ff98b3d1bbf6d
+base_url=https://pve-aurora.invalid/installer
+profile=pve-minimal
+src="$here/src"
+image="$here/../image/out"
+out="$here/out"
+export AURORA_FLAVOUR=pve AURORA_ENABLE_OMARCHY=0
+export AURORA_BUILD_JOBS="${AURORA_BUILD_JOBS:-6}"
+
+fail() { echo "build-installer: $*" >&2; exit 1; }
+step() { printf '\n== %s\n' "$*"; }
+
+[[ $(uname -s) == Darwin ]] || fail "needs macOS with Xcode"
+[[ -f $image/filesystems.tar.zst ]] || fail "build the image first: image/build-image"
+[[ ! -e $out ]] || fail "$out exists; move or delete it first"
+
+step "Aurora installer source, pinned"
+if [[ ! -d $src/.git ]]; then
+  git init -q "$src"
+  git -C "$src" fetch -q --depth 1 "$source_url" "$source_commit"
+  git -C "$src" checkout -q FETCH_HEAD
+fi
+[[ $(git -C "$src" rev-parse HEAD) == "$source_commit" ]] || fail "src is not at $source_commit"
+git -C "$src" add -A -N
+if git -C "$src" diff --quiet; then
+  git -C "$src" apply "$here/pve-aurora.patch"
+  git -C "$src" add -A -N
+fi
+git -C "$src" diff --binary --full-index | cmp -s - "$here/pve-aurora.patch" \
+  || fail "src has changes that pve-aurora.patch does not (see README.md)"
+mac="$src/macOS"
+
+mkdir -p "$out"
+work="$out/.work"
+mkdir -m 700 "$work"
+trap 'rm -rf "$work"' EXIT
+
+step "Recovery app"
+"$mac/Recovery/build-recovery.sh" "$work/recovery" >"$out/recovery.log" 2>&1 \
+  || { tail -20 "$out/recovery.log"; fail "Recovery build failed"; }
+recovery="$work/recovery/Aurora Installer.app"
+
+step "Image"
+(cd "$image" && grep ' [ *]\{0,1\}\(\./\)\{0,1\}filesystems.tar.zst$' SHA256SUMS | shasum -a 256 -c -)
+mkdir "$work/image"
+tar --zstd -xf "$image/filesystems.tar.zst" -C "$work/image"
+# The files are the same; only the name under which the installer offers them differs.
+python3 - "$work/image/image.json" "$profile" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+value = json.loads(path.read_text())
+assert value['installation_profile'] == 'debian-minimal' and value['layout_kind'] == 'debian-btrfs-v1'
+value['installation_profile'] = sys.argv[2]
+path.write_text(json.dumps(value, indent=2) + '\n')
+PY
+release_id="$(date -u +%Y%m%d%H%M)"
+python3 "$mac/scripts/assemble-distribution-payload.py" --filesystems "$work/image" \
+  --recovery-app "$recovery" --release-id "$release_id" --output "$work/delivery"
+rm -rf "$work/image"
+
+step "Catalog, signed with a key made for this build only"
+release="$work/release"
+key="$work/signing.key"
+mkdir -p "$release/Profiles/$profile"
+signing() { xcrun swift "$mac/scripts/catalog-signing.swift" "$@"; }
+signing generate "$key" "$release/trust-root.ed25519.pub"
+python3 "$here/make-catalog.py" --delivery "$work/delivery" --base-url "$base_url" \
+  --inputs "$mac/scripts/release-inputs.template.json" --output "$release/catalog.json"
+signing sign "$key" "$release/catalog.json" "$release/catalog.json.sig"
+rm -f "$key"
+signing verify "$release/trust-root.ed25519.pub" "$release/catalog.json" "$release/catalog.json.sig"
+"$mac/scripts/make-release-descriptor" --adhoc --public-key "$release/trust-root.ed25519.pub" \
+  --base-url "$base_url" --output "$release/release.json"
+cp "$release"/{release.json,trust-root.ed25519.pub,catalog.json,catalog.json.sig} \
+  "$release/Profiles/$profile/"
+python3 - "$release/catalog.json" >"$release/Profiles/$profile/catalog-floor.json" <<'PY'
+import json, sys
+sequence = json.load(open(sys.argv[1]))['sequence']
+print(json.dumps({'schema_version': 1, 'minimum_sequence': {'testing': sequence}}, indent=2))
+PY
+mkdir "$release/offline-artifacts"
+mv "$work/delivery/"{"$profile-$release_id.zip","installer-data-$profile.json"} "$release/offline-artifacts/"
+
+step "App"
+AURORA_DEVELOPER_BUILD=1 AURORA_OFFLINE_BUILD=1 AURORA_RECOVERY_TEMPLATE="$recovery" \
+  "$mac/Packaging/build-app.sh" "$release" "$work/app" >"$out/app.log" 2>&1 \
+  || { tail -30 "$out/app.log"; fail "app build failed"; }
+
+step "Package"
+app="$work/app/PVE Aurora Installer.app"
+"$mac/Packaging/build-developer-pkg.sh" "$app" "$out/PVE-Aurora-Installer.pkg" >"$out/package.log" 2>&1 \
+  || { tail -30 "$out/package.log"; fail "package build failed"; }
+bash "$mac/test/macos-developer-peer-binding.sh" "$app" "$out/PVE-Aurora-Installer.pkg"
+mv "$app" "$out/"
+cp "$release/catalog.json" "$release/offline-artifacts/installer-data-$profile.json" "$out/"
+(cd "$out" && shasum -a 256 PVE-Aurora-Installer.pkg >SHA256SUMS && cat SHA256SUMS)
+ls -lh "$out/PVE-Aurora-Installer.pkg"

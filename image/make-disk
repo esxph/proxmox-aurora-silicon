@@ -1,0 +1,99 @@
+#!/bin/bash
+# Inside the builder container: root filesystem tar on stdin -> sealed image.
+# Follows debian-aurora's scripts/build-image (commit 16b82d7).
+set -euo pipefail
+trap 'echo "failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+# The container's own /dev lacks the partition nodes the kernel creates.
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+work=$(mktemp -d)
+image=$work/aurora.raw
+root=$work/root
+loop=''
+cleanup() {
+  for p in dev proc sys run boot/efi boot ''; do
+    ! mountpoint -q "$root${p:+/$p}" || umount -R "$root${p:+/$p}" || true
+  done
+  [[ -z $loop ]] || losetup -d "$loop" || true
+}
+trap cleanup EXIT
+
+# The finalizer is the one aurora-firstboot 0.1.13 was built with.
+commit=3ef4cd0df1703c17966f24f92a19431f85c492e9
+curl -fsSL "https://codeload.github.com/aurora-silicon/aurora-platform/tar.gz/$commit" -o "$work/platform.tgz"
+echo "e2bbbcc308991b922ee8e2f022c1be03e7b745a1a2557156cbcdedeab3c7bbff  $work/platform.tgz" | sha256sum -c
+tar -C "$work" -xzf "$work/platform.tgz"
+platform=$work/aurora-platform-$commit
+
+truncate -s 6G "$image"
+printf 'label: gpt\nsector-size: 4096\n\nstart=2048,size=131072,type=U\nsize=262144,type=BC13C2FF-59E6-4262-A352-B275FD6F7172\ntype=B921B045-1DF0-41C3-AF44-4C6F280D3FAE\n' |
+  sfdisk --quiet --sector-size 4096 "$image"
+loop=$(losetup --find --show --partscan --sector-size 4096 "$image")
+mkfs.vfat -F32 -n AURORA_EFI "${loop}p1" >/dev/null
+mkfs.ext4 -qF -L AURORA_BOOT "${loop}p2"
+mkfs.btrfs -qf -L AURORA_ROOT -s 4096 -n 16384 "${loop}p3"
+mkdir "$root"
+mount "${loop}p3" "$root"
+btrfs subvolume create "$root/root"
+btrfs subvolume create "$root/home"
+umount "$root"
+mount -o subvol=root,compress=zstd:1 "${loop}p3" "$root"
+mkdir "$root/boot"
+mount "${loop}p2" "$root/boot"
+mkdir "$root/boot/efi"
+mount "${loop}p1" "$root/boot/efi"
+tar -C "$root" --numeric-owner --xattrs --xattrs-include='*' -xf -
+rm -f "$root/.dockerenv"
+for path in dev proc sys run; do mkdir -p "$root/$path"; done
+mount --rbind /dev "$root/dev"; mount --make-rslave "$root/dev"
+mount -t proc proc "$root/proc"
+mount --rbind /sys "$root/sys"; mount --make-rslave "$root/sys"
+mount -t tmpfs tmpfs "$root/run"
+
+# Docker leaves these empty; the first boot names the Mac.
+rm -f "$root/etc/hostname" "$root/etc/resolv.conf"
+: > "$root/etc/resolv.conf"
+printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\nff02::1 ip6-allnodes\nff02::2 ip6-allrouters\n' > "$root/etc/hosts"
+
+uuid() { blkid -s UUID -o value "${loop}p$1"; }
+printf 'UUID=%s / btrfs subvol=root,compress=zstd:1 0 0\nUUID=%s /home btrfs subvol=home,compress=zstd:1 0 0\nUUID=%s /boot ext4 defaults 0 2\nUUID=%s /boot/efi vfat umask=0077 0 2\n' \
+  "$(uuid 3)" "$(uuid 3)" "$(uuid 2)" "$(uuid 1)" > "$root/etc/fstab"
+kernels=("$root"/usr/lib/modules/*)
+(( ${#kernels[@]} == 1 ))
+# An image serves every Mac, whichever machine builds it.
+export AURORA_DEVICE_TREE_COMPATIBLE=/nonexistent
+kernel=${kernels[0]##*/}
+chroot "$root" dracut --quiet --force --no-hostonly "/boot/initrd.img-$kernel" "$kernel"
+chroot "$root" grub-install --target=arm64-efi --efi-directory=/boot/efi --removable --no-nvram
+chroot "$root" update-grub
+grep -Eq '^\s*linux\s.*\suser4k=on(\s|$)' "$root/boot/grub/grub.cfg"
+mkdir -p "$root/boot/efi/m1n1"
+LC_ALL=C chroot "$root" update-aura /boot/efi/m1n1/boot.bin
+
+# Aurora encrypts a fresh image on its first boot unless this says not to. A
+# server must restart without someone typing a disk password, and Debian 13's
+# cryptsetup is older than Aurora's encryption needs.
+install -d -m 0700 "$root/boot/omarchy"
+printf 'format=1\nphase=declined\npartition=unknown\nluks_uuid=\n' > "$root/boot/omarchy/encrypt.state"
+
+# Nothing secret or unique may ship.
+if grep -rlE -- '-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY' "$root/etc" "$root/var" "$root/root"; then
+  echo 'private keys in the image' >&2; exit 1
+fi
+btrfs filesystem sync "$root"; sync
+for p in dev proc sys run boot/efi boot ''; do umount -R "$root${p:+/$p}"; done
+losetup -d "$loop"; loop=''
+
+bash "$platform/images/finalize-image" "$image" debian-minimal "$work/installer"
+python3 /image/prepare-ctxr-stage2.py "$work/installer/esp/m1n1"
+btrfs check --readonly "$work/installer/root.img"
+e2fsck -fn "$work/installer/boot.img"
+test -s "$work/installer/esp/m1n1/boot-ctxr-j773g.bin"
+test -s "$work/installer/esp/aurora/stage1.macho"
+dd if="$image" of=/out/aurora.raw bs=1M conv=sparse status=none
+cmp "$image" /out/aurora.raw
+tar --sparse -C "$work/installer" -cf - . | zstd -q -T0 -3 -o /out/filesystems.tar.zst
+cp "$work/installer/"{image.json,stage2.json,packages.txt,initramfs-inventory.txt} /out/
+(cd /out && sha256sum aurora.raw filesystems.tar.zst > SHA256SUMS)
+echo 'Image complete.'

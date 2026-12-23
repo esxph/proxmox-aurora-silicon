@@ -1,0 +1,29 @@
+#!/bin/bash
+# In the builder container: copy out/aurora.raw to a VM disk with 512-byte
+# sectors (Apple's virtual disks have no other size) and more room for root,
+# and move the first-boot questions to the VM's serial console. Test only.
+set -euo pipefail
+mount -t devtmpfs devtmpfs /dev
+out=/test/vm.raw
+rm -f "$out"; truncate -s 24G "$out"
+printf 'label: gpt\n\nstart=16384,size=1048576,type=U\nsize=2097152,type=BC13C2FF-59E6-4262-A352-B275FD6F7172\ntype=B921B045-1DF0-41C3-AF44-4C6F280D3FAE\n' | sfdisk -q "$out"
+s=$(losetup -f --show -r -P --sector-size 4096 /out/aurora.raw)
+d=$(losetup -f --show -P "$out")
+trap 'umount /mnt/r 2>/dev/null || true; umount /mnt/b 2>/dev/null || true; losetup -d $s; losetup -d $d' EXIT
+for p in 1 2 3; do dd if="${s}p$p" of="${d}p$p" bs=4M conv=sparse status=none; done
+mkdir -p /mnt/r /mnt/b /mnt/e /mnt/n
+# The VM's firmware cannot read a FAT with 4096-byte sectors: make one with 512.
+mount -o ro "${s}p1" /mnt/e
+mkfs.vfat -F32 -S512 -n AURORA_EFI -i "$(blkid -s UUID -o value "${s}p1" | tr -d -)" "${d}p1" >/dev/null
+mount "${d}p1" /mnt/n; cp -r /mnt/e/. /mnt/n/; umount /mnt/n /mnt/e
+mount -o subvol=root "${d}p3" /mnt/r; mount "${d}p2" /mnt/b
+mkdir -p /mnt/r/etc/systemd/system/aurora-firstboot.service.d
+printf '[Service]\nEnvironment=AURORA_FIRSTBOOT_TTY=/dev/hvc0\n' > /mnt/r/etc/systemd/system/aurora-firstboot.service.d/test.conf
+# Aurora's questions accept only tty and pts devices; let the test use hvc0.
+sed -i 's#( \$console == /dev/tty\[0-9\]\*#( $console == /dev/hvc0 || $console == /dev/tty[0-9]*#' /mnt/r/usr/lib/aurora/aurora-firstboot
+grep -q '/dev/hvc0 ||' /mnt/r/usr/lib/aurora/aurora-firstboot
+sed -i 's/quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto console=tty0/console=tty0 console=hvc0/' /mnt/b/grub/grub.cfg
+grep -m1 console=hvc0 /mnt/b/grub/grub.cfg
+# For starting the kernel without EFI.
+cp /mnt/b/vmlinuz-* /test/vmlinuz; cp /mnt/b/initrd.img-* /test/initrd; chmod 644 /test/initrd
+sed -n 's/^\s*linux\s*[^ ]* //p' /mnt/b/grub/grub.cfg | head -1 > /test/cmdline

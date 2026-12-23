@@ -1,0 +1,6 @@
+#!/bin/bash
+# usage: boot-vm WORK_DIRECTORY    (holds vm and make-vm-disk's files; writes console.log)
+cd -- "$1"
+[[ -p in ]] || mkfifo in
+exec 3<>in
+exec ./vm vm.raw efi vmlinuz initrd "$(<cmdline)" <&3 >console.log 2>err.log

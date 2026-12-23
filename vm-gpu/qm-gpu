@@ -1,0 +1,11 @@
+#!/bin/bash
+# qm-gpu VMID [showcmd]: start a VM whose display is virtio-gl with the Mac's GPU.
+# Do not install libgl1 or libegl1 instead: apt would remove Aurora's kernel.
+# The changes below are visible to this command only, not to the system or other VMs.
+set -e
+[ -n "$1" ] || { echo "usage: qm-gpu VMID" >&2; exit 2; }
+cp --reflink=auto -u /usr/bin/qemu-system-aarch64 /opt/aurora-gpu/bin/qemu-pve
+exec unshare -m sh -ec '
+  mount --bind /opt/aurora-gpu/bin/kvm /usr/bin/qemu-system-aarch64
+  mount -t overlay -o ro,lowerdir=/opt/aurora-gpu/stub:/usr/lib/aarch64-linux-gnu overlay /usr/lib/aarch64-linux-gnu
+  exec qm "$2" "$1"' sh "$1" "${2:-start}"

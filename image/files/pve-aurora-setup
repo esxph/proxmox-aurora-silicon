@@ -1,0 +1,23 @@
+#!/bin/bash
+# Runs after Aurora's first-boot questions and before any Proxmox VE service.
+# The owner's password also becomes root's, which Proxmox VE signs in with.
+set -euo pipefail
+state=/var/lib/pve-aurora
+install -d -m 0700 "$state"
+if [[ ! -e $state/setup-done ]]; then
+  complete=/var/lib/aurora/firstboot/complete
+  [[ -s $complete ]] || { echo 'Aurora first-boot setup is not complete' >&2; exit 1; }
+  owner=$(<"$complete")
+  hash=$(getent shadow "$owner" | cut -d: -f2)
+  [[ $hash == '$'* ]] || { echo "$owner has no password" >&2; exit 1; }
+  usermod -p "$hash" root
+  name=$(</etc/hostname)
+  /usr/libexec/pve-aurora/pve-aurora-hosts
+  printf '%s.local\n' "$name" > /etc/mailname
+  postconf -e "myhostname=$name.local"
+  sync
+  touch "$state/setup-done"
+else
+  /usr/libexec/pve-aurora/pve-aurora-hosts
+fi
+/usr/bin/pvebanner || true

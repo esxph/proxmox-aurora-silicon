@@ -1,0 +1,10 @@
+Section: misc
+Priority: optional
+Standards-Version: 4.6.2
+Package: aurora-audio
+Version: 99.0+pve1
+Architecture: all
+Maintainer: Local build <root@localhost>
+Description: empty stand-in for Aurora's desktop audio stack
+ The Aurora kernel depends on aurora-audio, which needs Debian testing.
+ A server has no use for it.

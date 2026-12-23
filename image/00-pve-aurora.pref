@@ -1,0 +1,21 @@
+# Aurora targets Debian testing. Take only its hardware packages, so its
+# desktop, Mesa and library builds never replace Debian 13's or Proxmox's.
+Package: *
+Pin: release n=aurora
+Pin-Priority: -1
+
+Package: linux-image-aurora linux-image-*-aurora linux-headers-aurora linux-headers-*-aurora aurora-userpages aura uboot-aurora update-aura aurora-boot aurora-firmware aurora-wifi-firmware aurora-stub-tools aurora-bless aurora-nvram aurora-archive-keyring aurora-power-budget aurora-cec aurora-neo-platform-config aurora-m5-platform-config aurora-sep aurora-diag avd-fw
+Pin: release n=aurora
+Pin-Priority: 1001
+
+# Aurora's kernel replaces Proxmox's: a Proxmox kernel cannot drive this Mac.
+Package: proxmox-default-kernel proxmox-kernel-[0-9]*
+Pin: origin download.proxmox.com
+Pin-Priority: -1
+
+# Aurora's kernel cannot be installed beside Debian's older 3D drivers. Without
+# this, "apt install libgl1 libegl1" (which Proxmox VE suggests for a VirGL
+# display) would remove the kernel to make room for them.
+Package: libgl1-mesa-dri mesa-vulkan-drivers
+Pin: release o=Debian
+Pin-Priority: -1

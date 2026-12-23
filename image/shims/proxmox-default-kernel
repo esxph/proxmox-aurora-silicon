@@ -1,0 +1,10 @@
+Section: misc
+Priority: optional
+Standards-Version: 4.6.2
+Package: proxmox-default-kernel
+Version: 99.0+aurora1
+Architecture: all
+Depends: linux-image-aurora
+Maintainer: Local build <root@localhost>
+Description: makes proxmox-ve use the Aurora kernel
+ Satisfies proxmox-ve without installing a Proxmox kernel.

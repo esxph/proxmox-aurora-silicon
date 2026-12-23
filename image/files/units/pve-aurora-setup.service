@@ -1,0 +1,13 @@
+[Unit]
+Description=Proxmox VE first-boot setup
+Requires=aurora-firstboot.service
+After=aurora-firstboot.service networking.service
+Before=pve-cluster.service rrdcached.service postfix.service getty@tty1.service console-getty.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/pve-aurora/pve-aurora-setup
+
+[Install]
+WantedBy=multi-user.target

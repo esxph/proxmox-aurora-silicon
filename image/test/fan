@@ -1,0 +1,26 @@
+#!/bin/bash
+# Run pve-aurora-fan against made-up sensors: cool, warm, hot, cooling, no sensor.
+# Runs in the image's own system: docker run --rm -v image:/i:ro pve-aurora-rootfs bash /i/test/fan
+set -u
+s=$(mktemp -d); h=$s/class/hwmon/hwmon3; z=$s/class/thermal/thermal_zone; failed=0
+mkdir -p "$h" "${z}0" "${z}1"
+echo macsmc_hwmon > "$h/name"; echo 1000 > "$h/fan1_min"; echo 4900 > "$h/fan1_max"; echo 0 > "$h/fan1_target"
+echo macsmc_soc_die > "${z}0/type"; echo apple-pmp-die > "${z}1/type"
+heat() { echo "$1" > "${z}0/temp"; echo "$2" > "${z}1/temp"; }
+check() { # name, seconds to wait, lowest and highest speed allowed
+  sleep "$2"; local rpm; rpm=$(<"$h/fan1_target")
+  if ((rpm >= $3 && rpm <= $4)); then echo "PASS $1: $rpm rpm"; else echo "FAIL $1: $rpm rpm, not $3 to $4"; failed=1; fi
+}
+heat 40000 39000
+FAN_SYS=$s FAN_STEP_S=0.1 bash "$(dirname "$0")/../files/pve-aurora-fan" 2> "$s/err" & pid=$!
+check 'cool: slowest' 1 1000 1000
+heat 75000 70000; check 'half way: about half speed' 2 2850 2960
+heat 70000 75000; check 'the hotter sensor counts' 1 2850 2960
+heat 95000 80000; check 'hot: fastest at once' 0.4 4900 4900
+heat 40000 39000; check 'cooling: still slowing down' 0.6 2500 4800
+check 'cool again: slowest' 5 1000 1000
+echo > "${z}1/temp"; check 'one sensor lost: nothing changes' 1 1000 1000
+echo > "${z}0/temp"; check 'no sensor: fastest' 1.5 4900 4900
+grep -q 'no temperature reading' "$s/err" && echo 'PASS it says so in the log' || { echo 'FAIL no message'; failed=1; }
+heat 40000 39000; check 'sensors back: slowest' 6 1000 1000
+kill $pid; rm -rf "$s"; exit $failed

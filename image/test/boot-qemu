@@ -1,0 +1,23 @@
+#!/bin/bash
+# Start out/aurora.raw's own EFI, GRUB, kernel and services in QEMU, on a disk
+# with 4096-byte sectors as in a Mac. Emulated, so slow; stops after 55 seconds.
+# Only the kernel's console setting is changed, in a temporary copy.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+work=$(mktemp -d "${TMPDIR:-/tmp}/pve-aurora.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+cp -c out/aurora.raw "$work/disk.raw" 2>/dev/null || cp out/aurora.raw "$work/disk.raw"
+docker run --rm --privileged -v "$work:/w" pve-aurora-builder bash -euc '
+  mount -t devtmpfs d /dev; L=$(losetup -f --show -P --sector-size 4096 /w/disk.raw); mount ${L}p2 /mnt
+  sed -i "s/quiet loglevel=3 rd.udev.log_level=3 systemd.show_status=auto console=tty0/console=ttyAMA0/" /mnt/grub/grub.cfg
+  umount /mnt; losetup -d $L'
+# Aurora kernels need a device tree (acpi=off); U-Boot supplies it on a Mac.
+docker run --rm -v "$work:/w" pve-aurora-rootfs bash -c '
+  cp /usr/share/pve-edk2-firmware/AAVMF_VARS.fd /tmp/vars.fd
+  exec timeout 55 qemu-system-aarch64 -M virt,gic-version=3,acpi=off -cpu max,pauth-impdef=on -accel tcg,thread=multi \
+    -smp 4 -m 2G -display none -monitor none -serial stdio \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/pve-edk2-firmware/AAVMF_CODE.fd \
+    -drive if=pflash,format=raw,file=/tmp/vars.fd \
+    -drive if=none,id=d,file=/w/disk.raw,format=raw,cache=unsafe \
+    -device virtio-blk-pci,drive=d,logical_block_size=4096,physical_block_size=4096 \
+    -netdev user,id=n -device virtio-net-pci,netdev=n' || [[ $? == 124 ]]

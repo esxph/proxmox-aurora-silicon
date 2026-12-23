@@ -1,0 +1,6 @@
+# Sourced by dhclient-script: follow address changes on the bridge.
+if [ "$interface" = vmbr0 ] && [ -n "$new_ip_address" ] && [ -s /etc/hostname ]; then
+  case $reason in
+    BOUND|RENEW|REBIND|REBOOT) /usr/libexec/pve-aurora/pve-aurora-hosts "$new_ip_address" || true ;;
+  esac
+fi

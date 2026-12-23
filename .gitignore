@@ -1,0 +1,4 @@
+image/out/
+installer/src/
+installer/out/
+.DS_Store

@@ -1,0 +1,13 @@
+[Unit]
+Description=Add the Proxmox VE Btrfs storage
+ConditionPathExists=!/var/lib/pve-aurora/storage-done
+Requires=pve-cluster.service
+After=pve-cluster.service pvestatd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/pve-aurora/pve-aurora-storage
+
+[Install]
+WantedBy=multi-user.target
