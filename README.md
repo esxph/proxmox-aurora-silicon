@@ -3,8 +3,7 @@
 # Proxmox + Aurora Silicon
 
 Proxmox VE 9 with Aurora Silicon's kernel and drivers, as one Mac installer package for the
-base M4 Mac mini. Unofficial; not made or supported by Proxmox or Aurora Silicon. Private use:
-rename it before giving the package to anyone.
+base M4 Mac mini. Unofficial; not made or supported by Proxmox or Aurora Silicon
 
 | Folder | Contents |
 |---|---|
