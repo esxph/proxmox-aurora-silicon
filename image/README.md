@@ -25,6 +25,8 @@ built-in Ethernet and DHCP; `/etc/hosts` follows its address.
 - `pve-aurora-fan` sets the fan from the chip's temperature: slowest up to 60 °C, fastest
   from 90 °C. Without it the M4 mini's fan stays at its slowest under Linux. To change the
   limits, `systemctl edit pve-aurora-fan`.
+- VMs ask Linux for a fast core at full clock speed whenever they have work (`uclampset` in
+  `files/gpu/kvm`). Without it a VM needs about 0.1 s to speed up after every pause.
 - Sleep is off. SSH is on; root signs in with a key only.
 - Proxmox's kernels are blocked, because they do not support Apple hardware.
 - `libgl1-mesa-dri` and `mesa-vulkan-drivers` are blocked: Aurora's kernel cannot be
@@ -45,8 +47,8 @@ save the GPU's state.
 
 Proxmox VE's QEMU needs graphics libraries that Debian 13 has only in versions the kernel
 conflicts with. So `qm-gpu-update` downloads Aurora's into `/opt/aurora-gpu`, and `/usr/bin/kvm`
-is a script (`files/gpu/kvm`) that uses them for VMs with this display. Every other VM goes
-straight to Proxmox VE's own QEMU. `dpkg-divert` keeps the script in place when QEMU is updated.
+is a script (`files/gpu/kvm`) that uses them for VMs with this display. Every other VM
+still runs on Proxmox VE's own QEMU. `dpkg-divert` keeps the script in place when QEMU is updated.
 The build runs `qm-gpu-update` once and `apt` does not update the libraries: if VMs lose the GPU
 after a kernel update, shut those VMs down and run `qm-gpu-update` on the host.
 

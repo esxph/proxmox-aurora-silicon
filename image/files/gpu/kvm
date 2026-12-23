@@ -2,6 +2,11 @@
 # /usr/bin/kvm: Proxmox VE starts every VM through this. A VM whose display is "VirGL GPU"
 # gets Aurora's graphics libraries and Vulkan. Any other goes straight to Proxmox's QEMU.
 qemu=/usr/bin/qemu-system-aarch64
+
+# Ask Linux for a fast core at full clock speed whenever the VM has work. Otherwise a VM
+# needs about 0.1 s to speed up after every pause. QEMU inherits this from this shell.
+uclampset -m 1024 -p $$ >/dev/null 2>&1 || true
+
 [[ " $* " == *' -device virtio-gpu-gl'* ]] || exec -a /usr/bin/kvm $qemu "$@"
 
 # Vulkan (Venus) needs the VM's memory to be shareable with the GPU process.
