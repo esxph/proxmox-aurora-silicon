@@ -27,6 +27,11 @@ built-in Ethernet and DHCP; `/etc/hosts` follows its address.
   limits, `systemctl edit pve-aurora-fan`.
 - VMs ask Linux for a fast core at full clock speed whenever they have work (`uclampset` in
   `files/gpu/kvm`). Without it a VM needs about 0.1 s to speed up after every pause.
+- Compressed swap in memory (zram, half the RAM) absorbs short memory peaks without writing to
+  the SSD. There is no swap on disk. It does not replace RAM: on a 16 GB Mac, keep VMs and
+  containers to about 12 GB in total. With swap, Aurora's Vulkan driver lets one program use up
+  to about 13 GB instead of 7.6, so give containers that use the GPU a memory limit. Settings:
+  `/etc/systemd/zram-generator.conf` and `/etc/sysctl.d/90-zram.conf`.
 - Sleep is off. SSH is on; root signs in with a key only.
 - Proxmox's kernels are blocked, because they do not support Apple hardware.
 - `libgl1-mesa-dri` and `mesa-vulkan-drivers` are blocked: Aurora's kernel cannot be

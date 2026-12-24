@@ -30,7 +30,7 @@ RUN apt-get install -y --no-install-recommends systemd-sysv dbus locales sudo bt
       linux-image-aurora aura uboot-aurora update-aura aurora-boot aurora-firmware aurora-userpages aurora-archive-keyring
 RUN echo 'postfix postfix/main_mailer_type select Local only' | debconf-set-selections \
  && echo 'postfix postfix/mailname string pve.local' | debconf-set-selections \
- && apt-get install -y --no-install-recommends proxmox-ve postfix open-iscsi chrony
+ && apt-get install -y --no-install-recommends proxmox-ve postfix open-iscsi chrony systemd-zram-generator
 # No package that the kernel conflicts with may push the kernel out
 # (see 00-pve-aurora.pref).
 RUN for p in $(dpkg-query -W -f '${Breaks}' 'linux-image-*-aurora' | tr , '\n' | awk '{print $1}'); do \
@@ -39,6 +39,8 @@ RUN for p in $(dpkg-query -W -f '${Breaks}' 'linux-image-*-aurora' | tr , '\n' |
 COPY files/10-pve.preset /usr/lib/systemd/system-preset/10-pve.preset
 COPY files/interfaces /etc/network/interfaces
 COPY files/pve-aurora-fan files/pve-aurora-net files/pve-aurora-hosts files/pve-aurora-setup files/pve-aurora-storage /usr/libexec/pve-aurora/
+COPY files/zram-generator.conf /etc/systemd/
+COPY files/90-zram.conf /etc/sysctl.d/
 COPY files/dhclient-hosts /etc/dhcp/dhclient-exit-hooks.d/pve-aurora-hosts
 COPY files/units/ /usr/lib/systemd/system/
 COPY files/dropins/pve-cluster.conf /usr/lib/systemd/system/pve-cluster.service.d/10-pve-aurora.conf
