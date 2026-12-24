@@ -9,6 +9,7 @@ base M4 Mac mini. Unofficial; not made or supported by Proxmox or Aurora Silicon
 |---|---|
 | [`image`](image/README.md) | Builds the Proxmox VE system image, with [the GPU in virtual machines](image/README.md#the-macs-gpu-in-virtual-machines) |
 | [`installer`](installer/README.md) | Builds the Mac installer package from that image |
+| [`opencl-driver`](opencl-driver/README.md) | A patch that makes OpenCL about 30% faster on the M4; not in the installer |
 
 ## Build it yourself
 

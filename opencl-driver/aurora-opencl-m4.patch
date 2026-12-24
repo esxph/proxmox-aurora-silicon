@@ -1,0 +1,272 @@
+diff --git a/src/aurora/compiler/agx_compile.h b/src/aurora/compiler/agx_compile.h
+index ddc7e32..4b327e1 100644
+--- a/src/aurora/compiler/agx_compile.h
++++ b/src/aurora/compiler/agx_compile.h
+@@ -1100,6 +1100,7 @@ const nir_shader_compiler_options *
+ agx_get_nir_options(enum agx_isa_encoding encoding, mesa_shader_stage stage);
+ 
+ static const nir_shader_compiler_options agx_nir_options = {
++   .has_cl_sincos = true,
+    .float_mul_add16 = nir_float_muladd_support_has_ffma | nir_float_muladd_support_fuse,
+    /* Frontends such as Rusticl run nir_opt_algebraic before the driver's
+     * explicit-RTE FMA repair. ffma_weak (OpenCL mad(), GLSL fma()) must reach
+diff --git a/src/aurora/compiler/agx_nir_lower_math.c b/src/aurora/compiler/agx_nir_lower_math.c
+index 47e362a..ced4011 100644
+--- a/src/aurora/compiler/agx_nir_lower_math.c
++++ b/src/aurora/compiler/agx_nir_lower_math.c
+@@ -71,6 +71,16 @@ wants_exact_fp32(const nir_shader *s)
+    return s->info.internal;
+ }
+ 
++/* OpenCL's sin() and cos(), as opposed to native_sin() and native_cos(), have
++ * an error bound that the stock approximation misses. Only kernels have a
++ * pointer size, so `exact` from a graphics API does not get here. */
++static bool
++is_cl_exact(const nir_shader *s, const nir_alu_instr *alu)
++{
++   return s->info.stage == MESA_SHADER_COMPUTE && s->info.cs.ptr_size &&
++          nir_alu_instr_is_exact(alu);
++}
++
+ static bool
+ lower_fdiv(nir_builder *b, nir_alu_instr *alu, void *data)
+ {
+@@ -681,7 +691,7 @@ lower_sincos(nir_builder *b, nir_instr *instr, UNUSED void *_)
+ 
+    /* Application shaders keep the stock approximation; agx_lower_sincos
+     * lowers those ops after this pass. */
+-   if (!wants_exact_fp32(b->shader))
++   if (!wants_exact_fp32(b->shader) && !is_cl_exact(b->shader, alu))
+       return NULL;
+ 
+    /* sin(x) and cos(x) differ only in the quadrant select: the reduction and
+@@ -879,6 +889,12 @@ lower_sincos(nir_builder *b, nir_instr *instr, UNUSED void *_)
+     * zero. Without the mode, preserving the subnormal argument is legal and
+     * sin(subnormal) rounds to it anyway. */
+    if (alu->op == nir_op_fsin) {
++      /* The reduction flushes the smallest normal arguments: sin(x) rounds to
++       * x well before that. */
++      if (is_cl_exact(b->shader, alu))
++         v = nir_bcsel(b, nir_flt_imm(b, ax, 0x1p-12),
++                       nir_fcanonicalize(b, x), v);
++
+       if (nir_is_denorm_flush_to_zero(
+              b->shader->info.float_controls_execution_mode, 32))
+          v = nir_bcsel(b, nir_feq_imm(b, x, 0.0),
+@@ -970,17 +986,16 @@ lower_sincos(nir_builder *b, nir_instr *instr, UNUSED void *_)
+ bool
+ agx_nir_lower_sincos(nir_shader *s)
+ {
+-   /* Application shaders hand every fsin/fcos to the stock pass; internal
+-    * shaders take the exact forms here. */
+-   if (!wants_exact_fp32(s))
+-      return false;
+-
+-   /* Skip the pair setup entirely on shaders with no trig. */
++   /* Application shaders hand every fsin/fcos to the stock pass, except for
++    * OpenCL's sin() and cos(); internal shaders take the exact forms here.
++    * Skip the pair setup entirely on shaders with none of them. */
+    bool has_sincos = false;
+    nir_foreach_function_impl(impl, s) {
+       nir_foreach_block(block, impl) {
+          nir_foreach_instr(instr, block) {
+-            has_sincos |= sincos_filter(instr, NULL);
++            has_sincos |= sincos_filter(instr, NULL) &&
++                          (wants_exact_fp32(s) ||
++                           is_cl_exact(s, nir_instr_as_alu(instr)));
+          }
+       }
+    }
+diff --git a/src/compiler/nir/nir_shader_compiler_options.h b/src/compiler/nir/nir_shader_compiler_options.h
+index ea4c2de..8bc78c3 100644
+--- a/src/compiler/nir/nir_shader_compiler_options.h
++++ b/src/compiler/nir/nir_shader_compiler_options.h
+@@ -1074,6 +1074,12 @@ typedef struct nir_shader_compiler_options {
+     * meet the budget of whichever profile it targets.
+     */
+    bool has_cl_log2_exp2;
++
++   /**
++    * The backend lowers exact fp32 fsin/fcos of OpenCL kernels within the full
++    * profile bound (4 ulp) over the whole range, so libclc is not needed.
++    */
++   bool has_cl_sincos;
+ } nir_shader_compiler_options;
+ 
+ #ifdef __cplusplus
+diff --git a/src/compiler/spirv/vtn_opencl.c b/src/compiler/spirv/vtn_opencl.c
+index f432876..9528eb8 100644
+--- a/src/compiler/spirv/vtn_opencl.c
++++ b/src/compiler/spirv/vtn_opencl.c
+@@ -332,6 +332,11 @@ handle_alu(struct vtn_builder *b, uint32_t opcode,
+            unsigned num_srcs, nir_def **srcs, struct vtn_type **src_types,
+            const struct vtn_type *dest_type)
+ {
++   /* Not exact, so that the backend can tell them from sin() and cos(). */
++   if (b->shader->options->has_cl_sincos &&
++       (opcode == OpenCLstd_Native_sin || opcode == OpenCLstd_Native_cos))
++      b->nb.fp_math_ctrl &= ~nir_fp_exact;
++
+    nir_def *ret = nir_build_alu(&b->nb, nir_alu_op_for_opencl_opcode(b, (enum OpenCLstd_Entrypoints)opcode),
+                                     srcs[0], srcs[1], srcs[2], NULL);
+    if (opcode == OpenCLstd_Popcount)
+@@ -699,6 +704,19 @@ handle_special(struct vtn_builder *b, uint32_t opcode,
+    }
+    case OpenCLstd_Rotate:
+       return nir_urol(nb, srcs[0], nir_u2u32(nb, srcs[1]));
++   case OpenCLstd_Sin:
++   case OpenCLstd_Cos: {
++      if (!b->shader->options->has_cl_sincos || srcs[0]->bit_size != 32)
++         break;
++
++      /* Exact tells the backend sin() from native_sin(). */
++      const unsigned save_math_ctrl = nb->fp_math_ctrl;
++      nb->fp_math_ctrl |= nir_fp_exact;
++      nir_def *res = cl_opcode == OpenCLstd_Sin ? nir_fsin(nb, srcs[0])
++                                                : nir_fcos(nb, srcs[0]);
++      nb->fp_math_ctrl = save_math_ctrl;
++      return res;
++   }
+    case OpenCLstd_Log2:
+    case OpenCLstd_Log:
+    case OpenCLstd_Exp2:
+diff --git a/src/gallium/drivers/aurora/agx_batch.c b/src/gallium/drivers/aurora/agx_batch.c
+index c4ec523..5149af5 100644
+--- a/src/gallium/drivers/aurora/agx_batch.c
++++ b/src/gallium/drivers/aurora/agx_batch.c
+@@ -610,6 +610,9 @@ agx_batch_init(struct agx_context *ctx,
+    batch->g17g_prims = 0;
+    batch->g17g_small_budget = false;
+    batch->incoherent_writes = false;
++   batch->global_dispatches = 0;
++   batch->global_threads = 0;
++   batch->other_dispatches = false;
+    batch->coherent_writes = false;
+    batch->storage_dispatches = 0;
+    batch->compute_internal = false;
+@@ -4641,6 +4644,31 @@ agx_flush_shader_readers(struct agx_context *ctx)
+    }
+ }
+ 
++/* Rusticl puts a barrier around every kernel. Where each dispatch of the batch
++ * already ends in the strong flush, the dispatches of one stream see each
++ * other's writes, and submitting each kernel alone only adds the cost of a
++ * submission. CPU access and other batches still wait through the BO tracking.
++ *
++ * Bound what one submission can hold, so that a long queue starts executing
++ * early and cannot turn into a single command that runs for seconds. */
++#define AGX_MAX_GLOBAL_DISPATCHES 64
++#define AGX_MAX_GLOBAL_THREADS    (4u << 20)
++
++static bool
++agx_batch_orders_global_dispatches(const struct agx_context *ctx,
++                                   const struct agx_batch *batch,
++                                   unsigned flags)
++{
++   const unsigned buffer_flags = PIPE_BARRIER_MAPPED_BUFFER |
++                                 PIPE_BARRIER_SHADER_BUFFER |
++                                 PIPE_BARRIER_UPDATE_BUFFER;
++
++   return batch->global_dispatches && !batch->other_dispatches &&
++          !(flags & ~buffer_flags) && !ctx->sib.anchored &&
++          batch->global_dispatches < AGX_MAX_GLOBAL_DISPATCHES &&
++          batch->global_threads < AGX_MAX_GLOBAL_THREADS;
++}
++
+ void
+ agx_memory_barrier(struct pipe_context *pctx, unsigned flags)
+ {
+@@ -4655,6 +4683,9 @@ agx_memory_barrier(struct pipe_context *pctx, unsigned flags)
+    foreach_active(ctx, i) {
+       struct agx_batch *batch = &ctx->batches.slots[i];
+ 
++      if (agx_batch_orders_global_dispatches(ctx, batch, flags))
++         continue;
++
+       if (order_accesses || batch->incoherent_writes)
+          agx_flush_batch_for_reason(ctx, batch, "Memory barrier");
+       else if (shader)
+diff --git a/src/gallium/drivers/aurora/agx_pipe.c b/src/gallium/drivers/aurora/agx_pipe.c
+index 2204726..74391e8 100644
+--- a/src/gallium/drivers/aurora/agx_pipe.c
++++ b/src/gallium/drivers/aurora/agx_pipe.c
+@@ -1264,6 +1264,11 @@ agx_resource_create_with_modifiers(struct pipe_screen *screen,
+       create_flags |= AGX_BO_WRITEBACK;
+    }
+ 
++   /* OpenCL reads results back with the CPU, which is slow from uncached
++    * memory. */
++   if (nresource->base.b.target == PIPE_BUFFER && (bind & PIPE_BIND_GLOBAL))
++      create_flags |= AGX_BO_WRITEBACK;
++
+    /* Allow disabling write-combine to debug performance issues */
+    if (dev->debug & AGX_DBG_NOWC) {
+       create_flags |= AGX_BO_WRITEBACK;
+diff --git a/src/gallium/drivers/aurora/agx_state.c b/src/gallium/drivers/aurora/agx_state.c
+index a4cf1d4..68070b6 100644
+--- a/src/gallium/drivers/aurora/agx_state.c
++++ b/src/gallium/drivers/aurora/agx_state.c
+@@ -11701,6 +11701,15 @@ agx_g17p_compute_program_emit_cached(
+    return ok;
+ }
+ 
++/* HAL200 (G16G, G17P): the strong flush that the meta kernels use. Tested on
++ * G16G only. */
++static bool
++agx_dispatch_has_strong_global_flush(const struct agx_context *ctx)
++{
++   return agx_chip_native_hal200(agx_device(ctx->base.screen)->chip) &&
++          ctx->global_buffers.size && !ctx->compute_blitter.active;
++}
++
+ static bool
+ agx_g17p_append_compute(struct agx_batch *batch,
+                         struct agx_compiled_shader *cs,
+@@ -12204,9 +12213,12 @@ agx_g17p_append_compute(struct agx_batch *batch,
+     * the dispatch that generates the next one -- so it ends in the strong
+     * flush everywhere, as the precompiled meta kernels' AGX_BARRIER_ALL and
+     * every Borealis launch do. */
++   /* OpenCL kernels of one batch depend on each other through global memory
++    * (agx_batch_orders_global_dispatches()). */
++   const bool global = agx_dispatch_has_strong_global_flush(batch->ctx);
+    const uint8_t barrier_flags =
+       agx_chip_native_g15(dev->chip) ||
+-            batch->ctx->compute_blitter.active
++            batch->ctx->compute_blitter.active || global
+          ? 0x5
+          : 0;
+    launch.g15_hal200_launch = agx_dev_g15_spill_launch(dev);
+@@ -24207,6 +24219,15 @@ agx_launch_grid(struct pipe_context *pipe, const struct pipe_grid_info *info)
+       batch->storage_min_threads = MIN2(batch->storage_min_threads, threads);
+    }
+ 
++   if (agx_dispatch_has_strong_global_flush(ctx) && !indirect && !statistic &&
++       !ctx->time_elapsed) {
++      batch->global_dispatches++;
++      batch->global_threads +=
++         (uint64_t)grid.count[0] * grid.count[1] * grid.count[2];
++   } else {
++      batch->other_dispatches = true;
++   }
++
+    /* TODO: Dirty tracking? */
+    agx_dirty_all(ctx);
+ 
+diff --git a/src/gallium/drivers/aurora/agx_state.h b/src/gallium/drivers/aurora/agx_state.h
+index c1ea923..99f4939 100644
+--- a/src/gallium/drivers/aurora/agx_state.h
++++ b/src/gallium/drivers/aurora/agx_state.h
+@@ -900,6 +900,13 @@ struct agx_batch {
+     */
+    bool incoherent_writes;
+ 
++   /* Compute dispatches with global (OpenCL) buffers bound that end in the
++    * strong cache flush, their invocations, and whether any other dispatch is
++    * in the batch. See agx_batch_orders_global_dispatches(). */
++   unsigned global_dispatches;
++   uint64_t global_threads;
++   bool other_dispatches;
++
+    /* If true, a compute dispatch in this batch accesses a query BO. */
+    bool query_access;
+ 
